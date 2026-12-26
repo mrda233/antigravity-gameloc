@@ -1212,12 +1212,12 @@ def build_work_style_guide_prompts(
         "## 一、作品背景与基调\n"
         "## 二、主要角色性格与口吻把控（优先聚焦入队主役与关键反派，标题请采用 `### 日文名（中文译名 / 身份）` 格式，次要路人可略写或不写）\n"
         "## 三、核心称谓矩阵（使用多列表格：说话人 \\ 称呼对象，或三列表：说话人 | 称呼对象 | 称谓/译法）\n"
-        "## 四、高优先级叙事专名（仅限 10~25 条核心人名/短名/神明/势力/关键地名）\n"
+        "## 四、高优先级叙事专名（仅限 10~25 条核心人名/昵称/短名/神明/势力/关键地名，必须使用标准三列 Markdown 表格：`| 日文 | 中文译名 | 备注 |`，禁止使用编号列表或项目符号）\n"
         "严格要求：\n"
         "1. 不要重复通用标点、锚点或控制符规则（那些已由全局规范承担），只提炼本作品专属内容。\n"
         "2. 严禁臆造抽样中未出现的自称或人设（例如不得把其他角色说的话张冠李戴）；信息不足的角色直接标注「待正片补充」。\n"
         "3. 【禁止输出全量数据库词表】道具、武器、防具、技能、状态、怪物列表将由后续 Stage 1 领航数据库锁词统一产出，第四节严禁罗列这些词条；"
-        "严禁输出斜杠合并缩写（如 `赤/青/黄/黒`、`20/40/60`）、带具体数额的台词片段（如 `100万ゴールド`）或与中文完全同形的常见词（如 `攻撃→攻击`、`神殿→神殿`）。\n"
+        "严禁输出斜杠合并缩写（如 `赤/青/黄/黒`、`20/40/60`）、带具体数额的台词片段（如 `100万ゴールド`）或与中文零歧义同形的常见词（如 `攻撃→攻击`、`神殿→神殿`、`神界→神界`、`魔界→魔界`、`学園→学园`）。\n"
         "4. 【严禁假名残留与译名自洽】所有中文译名（含正文、第三节与第四节）严禁残留日文假名（如不可出现 `基尔シュ二世`）；"
         "正文首次提及核心角色/专名请使用 `日文（中文译名）` 或统一中文译名，且全篇同一人名/专名必须与第四节完全一致。"
     )
@@ -3062,19 +3062,40 @@ def run_mode_b(
             save_pipeline_state(workspace, res.to_dict())
             return res
 
+        spk_tr_map: Dict[str, str] = {}
+        for item in glossary_pairs or []:
+            if isinstance(item, (list, tuple)) and len(item) >= 2:
+                s_k, s_v = str(item[0] or "").strip(), str(item[1] or "").strip()
+            elif isinstance(item, dict):
+                s_k, s_v = str(item.get("src") or "").strip(), str(item.get("dst") or "").strip()
+            else:
+                continue
+            if s_k and s_v and s_k not in spk_tr_map:
+                spk_tr_map[s_k] = s_v
+
         sample_pairs: List[Dict[str, str]] = []
         ex_lines: List[str] = []
         target_units: List[TextUnit] = []
         for u in chosen_units:
-            spk = f"【{u.speaker}】" if u.speaker else ""
+            src_spk = f"【{u.speaker}】" if u.speaker else ""
+            tr_spk_name = spk_tr_map.get(u.speaker, u.speaker) if u.speaker else None
+            tr_spk = f"【{tr_spk_name}】" if tr_spk_name else ""
             tr = pilot_map.get(u.uid, u.source)
-            sample_pairs.append({"uid": u.uid, "speaker": u.speaker or "", "source": u.source, "target": tr})
-            ex_lines.append(f"原文：[#{u.uid}] {spk}{u.source}\n译文：[#{u.uid}] {spk}{tr}")
+            sample_pairs.append(
+                {
+                    "uid": u.uid,
+                    "speaker": u.speaker or "",
+                    "target_speaker": tr_spk_name or "",
+                    "source": u.source,
+                    "target": tr,
+                }
+            )
+            ex_lines.append(f"原文：[#{u.uid}] {src_spk}{u.source}\n译文：[#{u.uid}] {tr_spk}{tr}")
             target_units.append(
                 TextUnit(
                     uid=u.uid,
                     source=tr,
-                    speaker=u.speaker,
+                    speaker=tr_spk_name,
                     field_name=u.field_name,
                     context=u.context,
                     tokens=list(u.tokens),

@@ -174,6 +174,50 @@ _CHAR_HEADING_RE = re.compile(
 )
 _KANA_ANY_RE = re.compile(r"[\u3040-\u309F\u30A0-\u30FF]")
 _CJK_ANY_RE = re.compile(r"[\u4E00-\u9FFF]")
+_H2_HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
+_GLOSSARY_SECTION_HINTS = ("专名", "术语", "词表", "词库", "名词")
+_GLOSSARY_LIST_ITEM_RE = re.compile(
+    r"^\s*(?:\d+[.、)）]|[-*+•])\s+(.+?)\s*(?:→|->|=>|＝|=)\s*(.+?)\s*$"
+)
+_GLOSSARY_LIST_COLON_RE = re.compile(
+    r"^\s*(?:\d+[.、)）]|[-*+•])\s+\*\*([^*]+?)\*\*\s*[：:]\s*(.+?)\s*$"
+)
+_DST_PAREN_INFO_RE = re.compile(r"^([^（(]+?)\s*[（(]([^）)]+)[）)]\s*$")
+_DST_SEP_INFO_RE = re.compile(r"^([^：:—–\-]+?)\s*(?:[：:]|\s+[-—–]\s+)(.+)$")
+
+
+def _strip_md_inline(text: str) -> str:
+    s = (text or "").strip()
+    for wrap in ("**", "__", "`"):
+        if len(s) >= len(wrap) * 2 and s.startswith(wrap) and s.endswith(wrap):
+            s = s[len(wrap) : -len(wrap)].strip()
+    return s.strip("`").strip()
+
+
+def _parse_glossary_list_line(line: str) -> Optional[Tuple[str, str, str]]:
+    """Parse a numbered/bullet glossary list line inside Section 4 as (src, dst, info)."""
+    m = _GLOSSARY_LIST_ITEM_RE.match(line) or _GLOSSARY_LIST_COLON_RE.match(line)
+    if not m:
+        return None
+    src = _strip_md_inline(m.group(1))
+    rhs = (m.group(2) or "").strip()
+    if not src or not rhs or len(src) > 36:
+        return None
+    dst = rhs
+    info = ""
+    mp = _DST_PAREN_INFO_RE.match(rhs)
+    if mp:
+        dst = mp.group(1).strip()
+        info = mp.group(2).strip()
+    else:
+        ms = _DST_SEP_INFO_RE.match(rhs)
+        if ms:
+            dst = ms.group(1).strip()
+            info = ms.group(2).strip()
+    dst = _strip_md_inline(dst)
+    if not dst or len(dst) > 36:
+        return None
+    return src, dst, info
 
 
 def extract_markdown_glossary_tables(
@@ -185,7 +229,9 @@ def extract_markdown_glossary_tables(
     """
     Extract bilingual Markdown tables (`| 日文 | 中文译名 | 备注 |`) from Lead-generated
     style guide text while leaving multi-column honorific matrices & prose untouched.
-    Also optionally extracts core character short-name pairs from `### 日文名（中文译名 / ...）`
+    Also falls back to numbered/bulleted lists inside dedicated glossary sections
+    (e.g. `## 四、高优先级叙事专名`), drops zero-ambiguity homographs (`src == dst`),
+    and optionally extracts core character short-name pairs from `### 日文名（中文译名 / ...）`
     headings (leaving the heading itself untouched in Markdown) so Stage 1 DB lock-in inherits them.
 
     Returns `(cleaned_markdown, normalized_glossary_entries)`.
@@ -196,7 +242,17 @@ def extract_markdown_glossary_tables(
 
     i = 0
     n = len(lines)
+    in_glossary_section = False
     while i < n:
+        hm = _H2_HEADING_RE.match(lines[i].strip())
+        if hm:
+            h_title = hm.group(1)
+            in_glossary_section = (
+                any(k in h_title for k in _GLOSSARY_SECTION_HINTS)
+                and ("称谓" not in h_title)
+                and ("矩阵" not in h_title)
+            )
+
         header_cells = _split_md_table_row(lines[i])
         if (
             header_cells
@@ -206,22 +262,49 @@ def extract_markdown_glossary_tables(
             sep_cells = _split_md_table_row(lines[i + 1])
             if sep_cells and len(sep_cells) == len(header_cells) and all(_MD_SEP_CELL_RE.match(c) for c in sep_cells):
                 j = i + 2
+                raw_rows = 0
                 table_rows: List[Dict[str, str]] = []
                 while j < n:
                     row_cells = _split_md_table_row(lines[j])
                     if not row_cells or len(row_cells) < 2:
                         break
-                    src = row_cells[0].strip().strip("`")
-                    dst = row_cells[1].strip().strip("`")
+                    src = _strip_md_inline(row_cells[0])
+                    dst = _strip_md_inline(row_cells[1])
                     info = row_cells[2].strip() if len(row_cells) >= 3 else ""
                     if src and dst:
-                        table_rows.append({"src": src, "dst": dst, "info": info})
+                        raw_rows += 1
+                        if src != dst:
+                            table_rows.append({"src": src, "dst": dst, "info": info})
                     j += 1
 
-                if len(table_rows) >= min_rows_to_strip:
+                if raw_rows >= min_rows_to_strip:
                     extracted.extend(table_rows)
                     out_lines.append(
                         f"> （已自动解析 {len(table_rows)} 条专名并按方案 A 分流至词库/数据库词表，批翻时以动态注入术语表为最高权威。）"
+                    )
+                    i = j
+                    continue
+
+        # Fallback: numbered/bulleted glossary list inside dedicated Section 4
+        if in_glossary_section:
+            parsed_first = _parse_glossary_list_line(lines[i])
+            if parsed_first is not None:
+                j = i
+                raw_rows = 0
+                list_rows: List[Dict[str, str]] = []
+                while j < n:
+                    parsed = _parse_glossary_list_line(lines[j])
+                    if parsed is None:
+                        break
+                    src, dst, info = parsed
+                    raw_rows += 1
+                    if src != dst:
+                        list_rows.append({"src": src, "dst": dst, "info": info})
+                    j += 1
+                if raw_rows >= min_rows_to_strip:
+                    extracted.extend(list_rows)
+                    out_lines.append(
+                        f"> （已自动解析 {len(list_rows)} 条专名并按方案 A 分流至词库/数据库词表，批翻时以动态注入术语表为最高权威。）"
                     )
                     i = j
                     continue
@@ -239,8 +322,8 @@ def extract_markdown_glossary_tables(
             m = _CHAR_HEADING_RE.match(ln.strip())
             if not m:
                 continue
-            jp_name = m.group(1).strip().strip("`")
-            zh_name = m.group(2).strip().strip("`")
+            jp_name = _strip_md_inline(m.group(1))
+            zh_name = _strip_md_inline(m.group(2))
             if (
                 jp_name
                 and zh_name

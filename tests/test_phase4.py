@@ -493,7 +493,7 @@ class TestPhase4(unittest.TestCase):
 | 聖剣 | 圣剑 | 传说武器 |
 | ミスリル鉱石 | 秘银矿石 | 稀有金属 |
 | 冒険者ギルド | 冒险者公会 | 剧情组织（不在DB） |
-| 帝都 | 帝都 | 剧情地名（不在DB） |
+| 帝国首都 | 帝都 | 剧情地名（不在DB） |
 | 薬草05 | 药草05 | 消耗品 |
 | 薬草06 | 药草06 | 消耗品 |
 """
@@ -518,9 +518,9 @@ class TestPhase4(unittest.TestCase):
             # Plan A split: DB-matched terms -> workspace glossary.json; non-DB -> guide_entries
             split_res = split_and_apply_plan_a_glossary(ws, terms)
             self.assertEqual(split_res["db_updated"], 4)  # 聖剣, ミスリル鉱石, 薬草05, 薬草06
-            self.assertEqual(split_res["guide_count"], 2)  # 冒険者ギルド, 帝都
+            self.assertEqual(split_res["guide_count"], 2)  # 冒険者ギルド, 帝国首都
             guide_srcs = {x["src"] for x in split_res["guide_entries"]}
-            self.assertEqual(guide_srcs, {"冒険者ギルド", "帝都"})
+            self.assertEqual(guide_srcs, {"冒険者ギルド", "帝国首都"})
 
             ws_gl = {x["source"]: x["target"] for x in load_workspace_glossary(ws)}
             self.assertEqual(ws_gl["聖剣"], "圣剑")

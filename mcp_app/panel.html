@@ -1357,7 +1357,7 @@ label.chk input { accent-color: var(--accent-primary); }
       <span id="modal-pilot-key" class="badge info mono">-</span>
     </div>
     <div class="modal-body">
-      <div class="muted">微调后的标杆译文将作为 Layer 0 固定前缀注入全部并发泳道（保存时自动校验锚点与控制符完整性）。</div>
+      <div class="muted">微调后的标杆译文将作为 Layer 0 固定前缀注入全部并发泳道；支持直接粘贴纯 <code>[#编号]</code> 译文，或「复制标杆」导出的 <code>原文：/译文：</code> 对照格式（保存时自动提取译文并校验锚点与控制符）。</div>
       <div class="grid-2">
         <div class="field">
           <label>标杆原文（只读）</label>
@@ -1424,6 +1424,7 @@ label.chk input { accent-color: var(--accent-primary); }
   let pollTimer = null;
   let dashboard = null;
   let selectedDocIds = new Set();
+  let docSelectionLoadedWs = null;
   let selectedGlobalGuideIds = new Set();
   let concurrencyVal = 1;
   let uiPrefsAppliedWs = null;
@@ -1447,17 +1448,21 @@ label.chk input { accent-color: var(--accent-primary); }
     };
   }
 
-  function saveUiPrefsSilent() {
+  function saveUiPrefsSilent(includeDocSelection = false) {
     const ws = $("inp-workspace") ? $("inp-workspace").value.trim() : "";
     const wId = $("sel-work-guide") ? $("sel-work-guide").value : "";
-    callTool("app_style_guides", {
+    const payload = {
       action: "save_ui_prefs",
       workspace: ws || undefined,
       global_guide_ids: [...selectedGlobalGuideIds],
       work_guide_id: wId,
       concurrency: concurrencyVal,
       stage_models: getStageModelsSelection()
-    }).catch(() => {});
+    };
+    if (includeDocSelection && ws && docSelectionLoadedWs === ws) {
+      payload.selected_doc_ids = [...selectedDocIds];
+    }
+    callTool("app_style_guides", payload).catch(() => {});
   }
   let editingApiOriginalId = "";
 
@@ -2190,9 +2195,17 @@ label.chk input { accent-color: var(--accent-primary); }
       }
 
       const docs = wsInfo.documents || [];
-      if (selectedDocIds.size === 0 && docs.length > 0) docs.forEach((doc) => selectedDocIds.add(doc.doc_id));
-      else {
-        const validIds = new Set(docs.map((x) => x.doc_id));
+      const validIds = new Set(docs.map((x) => x.doc_id));
+      const curWsKey = wsInfo.workspace || d.active_workspace || "";
+      if (docSelectionLoadedWs !== curWsKey) {
+        const savedDocs = (d.ui_prefs && Array.isArray(d.ui_prefs.selected_doc_ids)) ? d.ui_prefs.selected_doc_ids : null;
+        if (savedDocs !== null) {
+          selectedDocIds = new Set(savedDocs.filter((id) => validIds.has(id)));
+        } else {
+          selectedDocIds = new Set(docs.map((doc) => doc.doc_id));
+        }
+        docSelectionLoadedWs = curWsKey;
+      } else {
         selectedDocIds = new Set([...selectedDocIds].filter((id) => validIds.has(id)));
       }
 
@@ -2220,6 +2233,8 @@ label.chk input { accent-color: var(--accent-primary); }
       listEl.querySelectorAll(".doc-chk").forEach((el) => el.addEventListener("change", () => {
         if (el.checked) selectedDocIds.add(el.dataset.id); else selectedDocIds.delete(el.dataset.id);
         updateSelectedScopeBadges();
+        updateRunButtonLabel();
+        saveUiPrefsSilent(true);
       }));
 
       // Pilot preview & approval
@@ -2853,6 +2868,7 @@ label.chk input { accent-color: var(--accent-primary); }
     if (!e.target.value) return;
     $("inp-workspace").value = e.target.value;
     selectedDocIds.clear();
+    docSelectionLoadedWs = null;
     renderDashboard(await callTool("app_select_workspace", { workspace: e.target.value }));
     showToast("已切换工作区");
   });
@@ -2861,6 +2877,7 @@ label.chk input { accent-color: var(--accent-primary); }
     const ws = $("inp-workspace").value.trim();
     if (!ws) return showToast("请先输入或选择工作区目录");
     selectedDocIds.clear();
+    docSelectionLoadedWs = null;
     renderDashboard(await callTool("app_select_workspace", { workspace: ws }));
     showToast("工作区已载入");
   });
@@ -2885,6 +2902,7 @@ label.chk input { accent-color: var(--accent-primary); }
     try {
       const r = await callTool("app_extract_game", { game_dir: gameDir, workspace: ws, merge_h: $("chk-merge-h").checked, clean_ruby: $("chk-clean-ruby").checked });
       selectedDocIds.clear();
+      docSelectionLoadedWs = null;
       if (r.dashboard) renderDashboard(r.dashboard);
       showToast("提取完成：" + (r.stats ? r.stats.total_units : 0) + " 条");
     } catch (e) { showToast("提取失败: " + e.message, 4000); }
@@ -3045,7 +3063,8 @@ label.chk input { accent-color: var(--accent-primary); }
     document.querySelectorAll(".doc-chk").forEach((el) => { el.checked = selectedDocIds.has(el.dataset.id); });
     updateSelectedScopeBadges();
     updateRunButtonLabel();
-    if (d.active_workspace) loadMatrix();
+    saveUiPrefsSilent(true);
+    if (dashboard && dashboard.active_workspace) loadMatrix();
   }
   $("btn-sel-all").addEventListener("click", () => setDocSelection(() => true));
   $("btn-sel-none").addEventListener("click", () => setDocSelection(() => false));
@@ -3460,7 +3479,7 @@ label.chk input { accent-color: var(--accent-primary); }
   $("btn-chunk-re-lead").addEventListener("click", () => retranslateActiveChunk(true));
 
   function openPilotEditorModal() {
-    const pe = (mxLastData && mxLastData.pilot_exemplar) || (dashboard && dashboard.workspace_info && dashboard.workspace_info.pilot_exemplar);
+    const pe = (dashboard && dashboard.workspace_info && dashboard.workspace_info.pilot_exemplar) || (mxLastData && mxLastData.pilot_exemplar);
     if (!pe) return showToast("当前尚无领航标杆");
     $("modal-pilot-key").textContent = pe.pilot_chunk_key || pe.doc_id || "pilot";
     $("ed-pilot-src").value = pe.pilot_source_block || pe.exemplar_text || "";
@@ -3488,9 +3507,18 @@ label.chk input { accent-color: var(--accent-primary); }
     const tgt = $("ed-pilot-tgt").value.trim();
     if (!ws || !tgt) return showToast("标杆译文不能为空");
     try {
-      await callTool("app_flywheel_matrix", { action: "update_pilot", workspace: ws, pilot_target_block: tgt });
+      const r = await callTool("app_flywheel_matrix", { action: "update_pilot", workspace: ws, pilot_target_block: tgt });
+      if (r && r.pilot_exemplar) {
+        if (mxLastData) mxLastData.pilot_exemplar = r.pilot_exemplar;
+        if (dashboard && dashboard.workspace_info) dashboard.workspace_info.pilot_exemplar = r.pilot_exemplar;
+        if (r.pilot_exemplar.exemplar_text) {
+          $("pilot-preview-wrap").style.display = "flex";
+          $("pilot-preview-box").textContent = r.pilot_exemplar.exemplar_text;
+        }
+      }
       closeModal("modal-pilot");
       await refresh();
+      await loadMatrix();
       showToast("标杆译文已校验并保存", 3000);
     } catch (e) { showToast("标杆校验失败: " + e.message, 4500); }
   });

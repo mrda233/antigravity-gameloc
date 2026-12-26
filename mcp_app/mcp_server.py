@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -214,6 +215,7 @@ class GameLocMcpServer:
         work_guide_id: Optional[str] = None,
         concurrency: Optional[int] = None,
         stage_models: Optional[Dict[str, Any]] = None,
+        selected_doc_ids: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         prefs = self._load_prefs()
         ui = prefs.setdefault("ui_prefs", {"global_guide_ids": [], "concurrency": 1, "stage_models": {}, "by_workspace": {}})
@@ -245,6 +247,8 @@ class GameLocMcpServer:
                 ws_entry["stage_models"] = ws_sm
         if work_guide_id is not None and ws_key:
             ws_entry["work_guide_id"] = str(work_guide_id).strip()
+        if selected_doc_ids is not None and ws_key:
+            ws_entry["selected_doc_ids"] = [str(x).strip() for x in selected_doc_ids if str(x).strip()]
         if ws_key:
             by_ws[ws_key] = ws_entry
         self._save_prefs(prefs)
@@ -262,11 +266,14 @@ class GameLocMcpServer:
         base_sm = dict(ui.get("stage_models") or {}) if isinstance(ui.get("stage_models"), dict) else {}
         ws_sm = dict(ws_entry.get("stage_models") or {}) if isinstance(ws_entry.get("stage_models"), dict) else {}
         merged_sm = {**base_sm, **ws_sm}
+        raw_sel_docs = ws_entry.get("selected_doc_ids")
+        sel_docs = [str(x) for x in raw_sel_docs if str(x).strip()] if isinstance(raw_sel_docs, list) else None
         return {
             "global_guide_ids": [str(x) for x in g_ids if str(x).strip()],
             "work_guide_id": str(ws_entry.get("work_guide_id") or "").strip(),
             "concurrency": max(1, min(MAX_CONCURRENCY, conc)),
             "stage_models": merged_sm,
+            "selected_doc_ids": sel_docs,
         }
 
     def _record_workspace(self, ws_path: Path) -> None:
@@ -849,12 +856,14 @@ class GameLocMcpServer:
             w_id = str(args.get("work_guide_id")) if args.get("work_guide_id") is not None else None
             conc = int(args.get("concurrency")) if args.get("concurrency") is not None else None
             sm = args.get("stage_models") if isinstance(args.get("stage_models"), dict) else None
+            sel_docs = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
             saved_ui = self._update_ui_prefs(
                 workspace=ws_str,
                 global_guide_ids=g_ids,
                 work_guide_id=w_id,
                 concurrency=conc,
                 stage_models=sm,
+                selected_doc_ids=sel_docs,
             )
             return _tool_result("界面偏好已保存", {"ok": True, "ui_prefs": saved_ui})
 
@@ -1039,12 +1048,14 @@ class GameLocMcpServer:
             w_id = str(args.get("work_guide_id")) if args.get("work_guide_id") is not None else None
             conc = int(args.get("concurrency")) if args.get("concurrency") is not None else None
             sm = args.get("stage_models") if isinstance(args.get("stage_models"), dict) else None
+            sel_docs = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
             saved_ui = self._update_ui_prefs(
                 workspace=ws_str,
                 global_guide_ids=g_ids,
                 work_guide_id=w_id,
                 concurrency=conc,
                 stage_models=sm,
+                selected_doc_ids=sel_docs,
             )
             return _tool_result("界面偏好已保存", {"ok": True, "ui_prefs": saved_ui})
 
@@ -1143,12 +1154,14 @@ class GameLocMcpServer:
             w_id = str(args.get("work_guide_id")) if args.get("work_guide_id") is not None else None
             conc = int(args.get("concurrency")) if args.get("concurrency") is not None else None
             sm = args.get("stage_models") if isinstance(args.get("stage_models"), dict) else None
+            sel_docs = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
             saved_ui = self._update_ui_prefs(
                 workspace=ws_str,
                 global_guide_ids=g_ids,
                 work_guide_id=w_id,
                 concurrency=conc,
                 stage_models=sm,
+                selected_doc_ids=sel_docs,
             )
             return _tool_result("界面偏好已保存", {"ok": True, "ui_prefs": saved_ui})
 
@@ -1178,12 +1191,14 @@ class GameLocMcpServer:
             w_id = str(args.get("work_guide_id")) if args.get("work_guide_id") is not None else None
             conc = int(args.get("concurrency")) if args.get("concurrency") is not None else None
             sm = args.get("stage_models") if isinstance(args.get("stage_models"), dict) else None
+            sel_docs = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
             saved_ui = self._update_ui_prefs(
                 workspace=ws_str,
                 global_guide_ids=g_ids,
                 work_guide_id=w_id,
                 concurrency=conc,
                 stage_models=sm,
+                selected_doc_ids=sel_docs,
             )
             return _tool_result("界面偏好已保存", {"ok": True, "ui_prefs": saved_ui})
 
@@ -1895,12 +1910,31 @@ class GameLocMcpServer:
             )
 
         if action == "update_pilot":
-            new_target = str(args.get("pilot_target_block") or "").strip()
+            raw_target = str(args.get("pilot_target_block") or "").strip()
             pilot_data = load_pilot_exemplar(ws)
             if not isinstance(pilot_data, dict):
                 return _tool_result("当前工作区尚无领航标杆", {"ok": False, "error": "尚无领航标杆"}, is_error=True)
-            if not new_target:
+            if not raw_target:
                 return _tool_result("标杆译文不能为空", {"ok": False, "error": "标杆译文不能为空"}, is_error=True)
+
+            # Accept BOTH pure `[#uid]` target blocks AND copied `原文：[#uid]...\n译文：[#uid]...` paired format
+            if re.search(r"(?m)^\s*译文[：:]\s*\[#", raw_target):
+                extracted_tgt_lines: List[str] = []
+                copy_mode: Optional[str] = None
+                for ln in raw_target.splitlines():
+                    if re.match(r"^\s*原文[：:]\s*\[#", ln):
+                        copy_mode = "src"
+                        continue
+                    m_tgt = re.match(r"^\s*译文[：:]\s*(\[#.*)$", ln)
+                    if m_tgt:
+                        copy_mode = "tgt"
+                        extracted_tgt_lines.append(m_tgt.group(1))
+                        continue
+                    if copy_mode == "tgt":
+                        extracted_tgt_lines.append(ln)
+                new_target = "\n".join(extracted_tgt_lines).strip()
+            else:
+                new_target = raw_target
 
             # Validate anchors & tokens against original pilot pairs
             orig_pairs = pilot_data.get("pairs") or []
@@ -1930,16 +1964,44 @@ class GameLocMcpServer:
                     err_txt = "; ".join(f"[#{e.uid or '?'}] {e.message}" for e in errs[:5])
                     return _tool_result(f"标杆校验未通过：{err_txt}", {"ok": False, "error": err_txt}, is_error=True)
 
+                from core.ir_codec import parse_anchored_text as _parse_anchored_text
+                from pipeline.runner import _load_glossary_pairs as _load_ws_glossary_pairs
+
+                raw_parsed = _parse_anchored_text(new_target)
+                ws_spk_map: Dict[str, str] = {}
+                for _g in _load_ws_glossary_pairs(ws):
+                    if isinstance(_g, (list, tuple)) and len(_g) >= 2:
+                        _gs, _gd = str(_g[0] or "").strip(), str(_g[1] or "").strip()
+                        if _gs and _gd and _gs not in ws_spk_map:
+                            ws_spk_map[_gs] = _gd
+
                 updated_pairs: List[Dict[str, str]] = []
                 ex_lines: List[str] = []
                 tgt_units: List[TextUnit] = []
                 for u in p_units:
-                    spk = f"【{u.speaker}】" if u.speaker else ""
+                    src_spk = f"【{u.speaker}】" if u.speaker else ""
+                    tr_spk_name: Optional[str] = None
+                    if u.speaker:
+                        raw_line = raw_parsed.entries.get(u.uid, "")
+                        m_spk = re.match(r"^【([^】]+)】", raw_line)
+                        if m_spk:
+                            tr_spk_name = m_spk.group(1).strip()
+                        else:
+                            tr_spk_name = ws_spk_map.get(u.speaker, u.speaker)
+                    tr_spk = f"【{tr_spk_name}】" if tr_spk_name else ""
                     tr = cleaned_map.get(u.uid, u.source)
-                    updated_pairs.append({"uid": u.uid, "speaker": u.speaker or "", "source": u.source, "target": tr})
-                    ex_lines.append(f"原文：[#{u.uid}] {spk}{u.source}\n译文：[#{u.uid}] {spk}{tr}")
+                    updated_pairs.append(
+                        {
+                            "uid": u.uid,
+                            "speaker": u.speaker or "",
+                            "target_speaker": tr_spk_name or "",
+                            "source": u.source,
+                            "target": tr,
+                        }
+                    )
+                    ex_lines.append(f"原文：[#{u.uid}] {src_spk}{u.source}\n译文：[#{u.uid}] {tr_spk}{tr}")
                     tgt_units.append(
-                        TextUnit(uid=u.uid, source=tr, speaker=u.speaker, field_name=u.field_name, context=u.context, tokens=list(u.tokens), meta=dict(u.meta))
+                        TextUnit(uid=u.uid, source=tr, speaker=tr_spk_name, field_name=u.field_name, context=u.context, tokens=list(u.tokens), meta=dict(u.meta))
                     )
                 tgt_doc = DocumentIR(
                     doc_id=doc_id,
@@ -1998,12 +2060,14 @@ class GameLocMcpServer:
             w_id = str(args.get("work_guide_id")) if args.get("work_guide_id") is not None else None
             conc = int(args.get("concurrency")) if args.get("concurrency") is not None else None
             sm = args.get("stage_models") if isinstance(args.get("stage_models"), dict) else None
+            sel_docs = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
             saved_ui = self._update_ui_prefs(
                 workspace=ws_str,
                 global_guide_ids=g_ids,
                 work_guide_id=w_id,
                 concurrency=conc,
                 stage_models=sm,
+                selected_doc_ids=sel_docs,
             )
             return _tool_result("界面偏好已保存", {"ok": True, "ui_prefs": saved_ui})
 
