@@ -1,0 +1,151 @@
+================================================================================
+antigravity-gameloc —— 游戏本地化工程插件总体设计方案与分阶段实施计划
+================================================================================
+更新日期：2026-12-25
+插件路径：C:\Users\26966\.gemini\config\plugins\antigravity-gameloc
+定位声明：独立面向「游戏程序/二进制资产」的本地化全链路插件（解包 -> 提取 -> 校验 -> 回封注入），
+          与面向「纯文本长篇翻译」的 antigravity-translate-helper 彻底物理隔离，互不污染。
+
+--------------------------------------------------------------------------------
+一、设计目标与核心边界
+--------------------------------------------------------------------------------
+1. 目标覆盖范围（ADV + JRPG 双引擎族）：
+   - Galgame / ADV 引擎族：
+     * BGI / Ethornell（BurikoCompiledScriptVer1.00 + 多语言 ._bsi 文本表）[自研零依赖，Phase 1 首发]
+     * Kirikiri / Artemis / CatSystem2 / Escude / Softpal 等现代引擎 [内置 bin/adv/msg-tool]
+     * RealLive / Siglus / AdvHD 等经典引擎兜底 [内置 bin/adv/VNTextPatch]
+     * 封包解包层 [内置 bin/adv/GARbro.Console 或 arc_unpacker]
+   - 日系 RPG 引擎族（如《迷宫物语》《祈祷游戏》类作品）：
+     * RPG Maker MV / MZ（www/data/*.json + js/plugins.js，纯 Python 零依赖双向无损读写）
+     * RPG Maker XP / VX / VX Ace（RGSS / .rvdata2 / .rxdata）
+     * Wolf RPG Editor（Data.wolf / .mps / .dat）
+     * Unity / XUnity.AutoTranslator（文本映射表外挂注入）
+
+2. 核心架构原则：
+   - 外部工具自包含：所有第三方 CLI 工具（msg-tool / VNTextPatch / GARbro / WolfTL 等）统一内置于插件 bin/ 目录。
+   - 统一中间层（IR）：屏蔽不同引擎的格式差异，按 doc_kind 明确区分：
+     * script   ：剧情对话流（Galgame 剧本、RPG 地图事件与公共事件，强上下文连贯）
+     * database ：游戏数据库/UI 词条（道具、技能、装备、敌人、状态、系统菜单，短文本 + 严格占位符）
+   - 永不让 AI 直接编辑 JSON / 二进制偏移：
+     * Python 保管 map.json（精确回封索引），AI 与人工只编辑带极简锚点（[#0001]）的干净 UTF-8 纯文本。
+   - 控制符与占位符硬守卫（token_guard + validator）：
+     * 针对 RPG 常见的 \V[n]、\N[n]、\C[n]、\I[n]、%1、<NoteTag> 以及 ADV 的 <r...> 注音、\n 等，
+       回封前强制校验锚点完整性、控制符一致性与编码兼容性，异常则熔断拦截，绝不生成坏补丁。
+   - 谁提取谁回封：manifest.json 锁死引擎适配器与原始编码类型，防止跨后端错位。
+
+--------------------------------------------------------------------------------
+二、插件目录结构（已建好空骨架）
+--------------------------------------------------------------------------------
+C:\Users\26966\.gemini\config\plugins\antigravity-gameloc\
+├── PROJECT_PLAN.txt               # 本方案文档
+├── plugin.json                    # [Phase 3] Antigravity 插件清单
+├── skills\                        # [Phase 3] 轻量 Skill 执行协议（不膨胀主对话上下文）
+├── bin\                           # 随插件自包含的外部 CLI 二进制目录
+│   ├── adv\                       # msg-tool.exe / VNTextPatch / GARbro.Console 等
+│   └── rpg\                       # WolfTL / RGSS(rvdata2) CLI 等
+├── core\                          # 引擎无关的统一核心层
+│   ├── models.py                  # TextUnit / DocumentIR / ProjectManifest 数据结构
+│   ├── workspace.py               # 工作区状态机（manifest.json 读写与状态流转）
+│   ├── ir_codec.py                # [#0001] 锚点 .txt <-> map.json 双向编解码
+│   ├── token_guard.py             # 控制符/变量占位符提取、保护与差异比对
+│   └── validator.py               # 回封前硬校验（漏行、重复锚点、控制符缺失、编码/长度告警）
+├── adapters\                      # 插件式引擎适配器层
+│   ├── base.py                    # GameAdapter 抽象基类（detect/unpack/extract/inject/pack）
+│   ├── registry.py                # 自动特征探测 + 优先级路由（自研 -> msg-tool -> VNTextPatch / RPG）
+│   ├── adv\
+│   │   ├── bgi_bsi.py             # [Phase 1] BGI 字节码 + ._bsi 双向适配器
+│   │   ├── msgtool.py             # [Phase 2] msg-tool CLI 适配器
+│   │   └── vntextpatch.py         # [Phase 2] VNTextPatch CLI 适配器
+│   └── rpg\
+│       ├── rpgmaker_mv_mz.py      # [Phase 2] RPG Maker MV/MZ 纯 Python 零依赖适配器
+│       ├── rpgmaker_rgss.py       # [Phase 2+] XP/VX/VXAce 适配器
+│       ├── wolfrpg.py             # [Phase 2+] Wolf RPG 适配器
+│       └── unity_text.py          # [Phase 2+] Unity / XUnity.AutoTranslator 适配器
+├── pipeline\                      # 两条工作模式编排器（模式 A 人工精修 / 模式 B 全自动流水线）
+├── mcp_app\                       # [Phase 3] 极简 MCP 入口 + 右侧边栏管理面板
+└── tests\                         # 自动化往返验证测试（extract -> validate -> inject -> re-parse 0 误差）
+
+--------------------------------------------------------------------------------
+三、统一游戏项目工作区与两条工作流
+--------------------------------------------------------------------------------
+每个导入的游戏都会生成标准项目工作区：
+<项目工作区>/
+├── manifest.json                  # 游戏路径、引擎族(adv/rpg)、命中适配器、原编码、当前阶段状态
+├── 01_unpacked/                   # 原始解包文件（只读备份，永不改动）
+├── 02_extracted/                  # 后端原始导出 + map.json + 自动提取的术语/词条索引
+├── 03_to_translate/
+│   ├── database/                  # [RPG 专属] 道具/技能/敌人/系统词条（带 [#0001] 锚点与字段标记）
+│   └── scripts/                   # 剧情对话流（Galgame 各路线 / RPG 地图与公共事件，带 [#0001] 锚点）
+├── 04_translated/                 # 译文定稿目录（目录结构镜像 03_to_translate）
+└── 05_patch_output/               # 回封生成的补丁文件（直接拷入游戏目录即可测试）
+
+两条工作模式（共享同一状态机与校验器）：
+- 模式 A：仅提取 -> 人工/反重力精修 -> 校验 -> 回封
+  1. extract 生成 03_to_translate/（带 [#0001] 锚点，人工随便增删空行/修改都不会错位）
+  2. 人工在 Antigravity 中用 antigravity-translate-helper 试翻、批翻、审校、手改，定稿放入 04_translated/
+  3. validate 执行全量锚点 + 控制符校验（精准报告缺失/重复 ID 或损坏的控制符）
+  4. inject 按 manifest.json 锁定的原后端写回并产出补丁到 05_patch_output/
+
+- 模式 B：提取 -> 自动提交翻译流水线 -> 自动校验 -> 自动回封
+  1. extract 产出 03_to_translate/（若为 RPG，可先跑 database 并沉淀术语表供 scripts 复用）
+  2. 自动提交到按需复用自翻译助手的批翻模块执行
+  3. 仅当异常块 == 0 且 validate 100% 通过时自动执行 inject；任何拒翻/校验失败立即熔断暂停，
+     无缝切回模式 A 由人工接管修复。
+
+--------------------------------------------------------------------------------
+四、已验证的 BGI / ._bsi 技术规范与本地参考资产（避免重查）
+--------------------------------------------------------------------------------
+1. 已验证可用的原型脚本（位于临时目录，开发 Phase 1 时可直接参考移植）：
+   - C:\Users\26966\.gemini\antigravity\scratch\bgi_extractor\bgi_extract.py
+   - C:\Users\26966\.gemini\antigravity\scratch\bgi_extractor\export_ac1_bsi.py
+   - C:\Users\26966\.gemini\antigravity\scratch\bgi_extractor\export_ac2_bsi.py
+   - C:\Users\26966\.gemini\antigravity\scratch\bgi_extractor\export_ac3_bsi.py
+
+2. BGI 编译脚本格式（已全量实测巧1/巧2/巧3 全部 29 个脚本 0 异常）：
+   - 文件头：28 字节魔数 b"BurikoCompiledScriptVer1.00\x00" + u32 hdr_extra -> code_start = 28 + hdr_extra
+   - 字符串表起点：扫描 OP_PUSH_STR(0x03) 引用的最小合法 CP932 C-string 绝对偏移（无需硬编码路径）
+   - 文本指令：
+     * 带说话人：[0x03 <spk_rel>] [0x03 <txt_rel>] [0x140]
+     * 纯旁白  ：[0x00 0x00]      [0x03 <txt_rel>] [0x140]
+   - 选项指令：_SelectEx 前按 11 个 DWORD（44 字节）等距压入 OP_PUSH_STR
+   - 跳转指令：0xF6（跨脚本跳往目标标签）+ 字节码末尾 0xF7 标签路由表
+   - 注音标签：<r...>(.*?)</?r>（兼容原脚本笔误缺少闭合斜杠 <r> 的情况）
+
+3. Steam 多语言 ._bsi 格式（已全量实测巧1/巧2/巧3 精确到最后一字节）：
+   - 二进制结构：u32 section_count + 重复 [section_name\0 + u32 entry_count + entry_count * (key\0 + val\0)]
+   - 编码：全 UTF-8，与 BGI 脚本中 0x140 指令按顺序 1-to-1 精确对齐（diff == 0）
+   - 回封优势：改写 sc._bsi 无需修改任何字节码偏移、无长度限制、原生完美支持简体中文。
+
+4. 本地现成回归测试样本（只读使用，绝不覆盖原文件）：
+   - 巧克甜恋1：F:\提取\巧克甜恋1\提取文件\（5 脚本，10,473 条）+ F:\提取\巧克甜恋1\中英对照\sc._bsi
+   - 巧克甜恋2：F:\提取\巧克甜恋2\提取文件\（9 脚本，16,598 条）+ F:\提取\巧克甜恋2\控制文件\sc._bsi
+   - 巧克甜恋3：F:\提取\巧克甜恋3\提取文件\data01110 & data01120（15 脚本，13,079 条）+ 控制文本\sc._bsi
+   - 巧2自翻译文参考：F:\BaiduSyncdisk\人物设定\01 游戏剧本\巧可甜恋\巧克甜恋2\
+
+--------------------------------------------------------------------------------
+五、分阶段实施路线（压缩对话后直接按此开工）
+--------------------------------------------------------------------------------
+[Phase 1] 核心骨架 + BGI/BSI 双向闭环 MVP（下一轮首发开工）
+  1. 实现 core/（models.py、workspace.py、ir_codec.py、token_guard.py、validator.py）
+  2. 实现 adapters/base.py + adapters/registry.py（ADV/RPG 自动探测框架）
+  3. 实现 adapters/adv/bgi_bsi.py 完整双向读写（extract 导出带 [#0001] 锚点的 .txt + map.json；
+     inject 按译文回写新 ._bsi，并验证支持可选 H-scene 拆分/合并视图）
+  4. 实现统一 CLI 入口（gameloc_cli.py：detect / extract / validate / inject）
+  5. 预留 adapters/adv/msgtool.py、vntextpatch.py 与 adapters/rpg/rpgmaker_mv_mz.py 标准接口槽位
+  6. 编写 tests/ 自动化往返测试：用巧2真实数据跑通 extract -> 模拟修改 -> validate -> inject -> 重新解析 0 误差
+
+[Phase 2] 多引擎后端 + RPG Maker MV/MZ + 打包补齐
+  1. 接入 bin/adv/ 下的 msg-tool / VNTextPatch / GARbro.Console
+  2. 实现纯 Python 零依赖 adapters/rpg/rpgmaker_mv_mz.py（含 database + scripts 双通道 & 术语导出）
+  3. 补充 BGI .arc 轻量封包器（如将改写后的 sc._bsi 直接打包为补丁 .arc）
+  4. 按需补充 Wolf RPG / RGSS(rvdata2) / Unity 适配器
+
+[Phase 3] Antigravity 插件化 + 侧边栏 UI + 模式 B 全自动流水线
+  1. 编写 plugin.json 与 skills/gameloc/SKILL.md
+  2. 实现 mcp_app/（极简单工具 + 右侧边栏面板：选游戏目录、看引擎识别与路线进度、一键提取/校验/回封）
+  3. 按需从 antigravity-translate-helper 移植/对接自动批翻调度层，打通模式 B（含熔断转人工机制）
+
+================================================================================
+下次开工指令参考：
+「阅读 C:\Users\26966\.gemini\config\plugins\antigravity-gameloc\PROJECT_PLAN.txt，开始执行 Phase 1」
+================================================================================

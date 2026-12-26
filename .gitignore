@@ -1,0 +1,26 @@
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+
+# Local runtime data & secrets
+data/
+*.env
+*.key
+
+# DevHandoff local session state
+.handoff/
+
+# External downloaded CLI binaries
+bin/adv/*.exe
+bin/adv/*.dll
+bin/rpg/*.exe
+bin/rpg/*.dll
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
