@@ -38,7 +38,7 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
     "GARbro": ToolSpec(
         tool_id="GARbro",
         family="adv",
-        candidates=["GARbro.Console.exe", "ConsoleBrowser.exe"],
+        candidates=["GARbro/GARbro.Console.exe", "GARbro.Console.exe", "ConsoleBrowser.exe"],
         purpose="通用 Galgame 封包解包辅助",
         url="https://github.com/crskycode/GARbro/releases",
     ),
