@@ -628,6 +628,8 @@ def _write_document_units(workspace: GameWorkspace, doc: DocumentIR, translated_
 
 _GUIDE_DB_PRIORITY = {
     "actors": 0,
+    "names": 0,
+    "name": 0,
     "classes": 1,
     "system": 2,
     "mapinfos": 3,
@@ -641,6 +643,7 @@ _GUIDE_DB_PRIORITY = {
 
 _GUIDE_DB_CORE_NAME_FIELDS = {
     "name",
+    "speaker_name",
     "nickname",
     "displayName",
     "display_name",
@@ -657,6 +660,12 @@ _GUIDE_DB_CORE_NAME_FIELDS = {
     "terms.params",
     "terms.commands",
 }
+
+_H_SAMPLE_PENALTY_RE = re.compile(
+    r"(脱がす|前褌|精液|白い精|お尻|ぬるぬる|ちんぽ|チンポ|おまんこ|オマンコ|セックス|射精|フェラ|愛液|乳首|秘部|秘所|秘裂|"
+    r"絶頂|陰核|陰部|肉棒|ペニス|亀頭|膣内|中出し|びゅく|どくっ|あぁぁぁ|んんんっ|イクっ|勃起|勃っ|挿入|快感|喘ぎ|舐め|しゃぶ|"
+    r"愛撫|潮吹|妊娠|調教|凌辱|痴漢|おっぱい|揉み|裸|下着|パンツ|腰を振|突き上|アソコ|性器|いやらしい|懐紙|蜜が)"
+)
 
 _DIALOGUE_HINT_RE = re.compile(
     r"(「|」|『|』|俺|僕|私|あたし|わし|あなた|お前|貴方|くん|ちゃん|さん|様|だよ|だね|です|ます|なの|！？|……)"
@@ -788,19 +797,26 @@ def _score_dialogue_unit(unit: TextUnit) -> float:
     # Strongly penalize status/UI/plugin-tag lines (e.g. <PICEX100B>\n\}\A[0]\n\v[438]) without dialogue quotes
     if _UI_TAG_NOISE_RE.search(s) and ("「" not in s and "『" not in s):
         score -= 4.0
+    # Deprioritize explicit H-scene fragments during Stage 0 style-guide sampling (prefer clean character dialogue & avoid API safety blocks)
+    if _H_SAMPLE_PENALTY_RE.search(s):
+        score -= 6.0
     return score
 
 
 def _extract_core_actor_names(db_docs: List[DocumentIR], limit: int = 12) -> List[str]:
-    """Extract top core character names from db_Actors (stripping ✖ prefix, ignoring placeholders)."""
+    """Extract top core character names from db_Actors or ADV db_names (stripping ✖ prefix, ignoring placeholders)."""
     names: List[str] = []
     seen: set[str] = set()
-    skip_exact = {"主人公", "？？？", "???", "カスタムマジック", "追加キャラ用確保"}
+    skip_exact = {"主人公", "？？？", "???", "？？", "??", "カスタムマジック", "追加キャラ用確保"}
     for doc in db_docs:
-        if doc.doc_id.removeprefix("db_").lower() != "actors":
+        stem = doc.doc_id.removeprefix("db_").lower()
+        if stem not in ("actors", "names", "name"):
             continue
         for u in doc.units:
-            if (u.field_name or "") != "name":
+            fname = u.field_name or ""
+            if stem == "actors" and fname != "name":
+                continue
+            if stem in ("names", "name") and fname not in ("", "name", "speaker_name"):
                 continue
             raw = strip_engine_prefix(u.source)
             if not raw or len(raw) < 2 or raw in skip_exact or "確保" in raw or "テスト" in raw:
@@ -1101,7 +1117,8 @@ def _sample_scripts_quota(
             generic_npc_cnt = sum(1 for u in seg if _GENERIC_NPC_SPEAKER_RE.search(u.source))
             seg_text = "\n".join((u.speaker or "") + u.source for u in seg)
             hit_actors = {a for a in actors if a in seg_text} if actors else set()
-            base_score = avg_score + min(3.0, quote_cnt * 0.35) - min(2.0, generic_npc_cnt * 0.25)
+            h_penalty = -100.0 if _H_SAMPLE_PENALTY_RE.search(seg_text) else 0.0
+            base_score = avg_score + min(3.0, quote_cnt * 0.35) - min(2.0, generic_npc_cnt * 0.25) + h_penalty
             candidates.append((base_score, doc.doc_id, st, doc, seg, hit_actors))
 
     sections: List[str] = []
