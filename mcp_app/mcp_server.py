@@ -216,6 +216,7 @@ class GameLocMcpServer:
         concurrency: Optional[int] = None,
         stage_models: Optional[Dict[str, Any]] = None,
         selected_doc_ids: Optional[List[str]] = None,
+        game_dir: Optional[str] = None,
     ) -> Dict[str, Any]:
         prefs = self._load_prefs()
         ui = prefs.setdefault("ui_prefs", {"global_guide_ids": [], "concurrency": 1, "stage_models": {}, "by_workspace": {}})
@@ -249,6 +250,8 @@ class GameLocMcpServer:
             ws_entry["work_guide_id"] = str(work_guide_id).strip()
         if selected_doc_ids is not None and ws_key:
             ws_entry["selected_doc_ids"] = [str(x).strip() for x in selected_doc_ids if str(x).strip()]
+        if game_dir is not None and ws_key:
+            ws_entry["game_dir"] = str(game_dir).strip()
         if ws_key:
             by_ws[ws_key] = ws_entry
         self._save_prefs(prefs)
@@ -274,6 +277,7 @@ class GameLocMcpServer:
             "concurrency": max(1, min(MAX_CONCURRENCY, conc)),
             "stage_models": merged_sm,
             "selected_doc_ids": sel_docs,
+            "game_dir": str(ws_entry.get("game_dir") or "").strip(),
         }
 
     def _record_workspace(self, ws_path: Path) -> None:
@@ -451,6 +455,9 @@ class GameLocMcpServer:
             return _tool_result("缺少 workspace 路径", {"ok": False, "error": "缺少 workspace 路径"}, is_error=True)
         ws_p = Path(ws_req).resolve()
         self._record_workspace(ws_p)
+        game_dir_raw = str(args.get("game_dir") or "").strip()
+        if game_dir_raw:
+            self._update_ui_prefs(workspace=str(ws_p), game_dir=game_dir_raw)
         dash = self._build_dashboard(str(ws_p))
         return _tool_result(f"已切换工作区：{ws_p}", dash)
 
@@ -511,6 +518,7 @@ class GameLocMcpServer:
             _, _, glossary_count = export_workspace_glossary(ws)
 
         self._record_workspace(ws.root)
+        self._update_ui_prefs(workspace=str(ws.root), game_dir=str(game_dir))
         dash = self._build_dashboard(str(ws.root))
         payload = {
             "ok": True,
@@ -866,6 +874,7 @@ class GameLocMcpServer:
             conc = int(args.get("concurrency")) if args.get("concurrency") is not None else None
             sm = args.get("stage_models") if isinstance(args.get("stage_models"), dict) else None
             sel_docs = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
+            gd_val = str(args.get("game_dir")) if args.get("game_dir") is not None else None
             saved_ui = self._update_ui_prefs(
                 workspace=ws_str,
                 global_guide_ids=g_ids,
@@ -873,6 +882,7 @@ class GameLocMcpServer:
                 concurrency=conc,
                 stage_models=sm,
                 selected_doc_ids=sel_docs,
+                game_dir=gd_val,
             )
             return _tool_result("界面偏好已保存", {"ok": True, "ui_prefs": saved_ui})
 
@@ -1058,6 +1068,7 @@ class GameLocMcpServer:
             conc = int(args.get("concurrency")) if args.get("concurrency") is not None else None
             sm = args.get("stage_models") if isinstance(args.get("stage_models"), dict) else None
             sel_docs = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
+            gd_val = str(args.get("game_dir")) if args.get("game_dir") is not None else None
             saved_ui = self._update_ui_prefs(
                 workspace=ws_str,
                 global_guide_ids=g_ids,
@@ -1065,6 +1076,7 @@ class GameLocMcpServer:
                 concurrency=conc,
                 stage_models=sm,
                 selected_doc_ids=sel_docs,
+                game_dir=gd_val,
             )
             return _tool_result("界面偏好已保存", {"ok": True, "ui_prefs": saved_ui})
 
@@ -1164,6 +1176,7 @@ class GameLocMcpServer:
             conc = int(args.get("concurrency")) if args.get("concurrency") is not None else None
             sm = args.get("stage_models") if isinstance(args.get("stage_models"), dict) else None
             sel_docs = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
+            gd_val = str(args.get("game_dir")) if args.get("game_dir") is not None else None
             saved_ui = self._update_ui_prefs(
                 workspace=ws_str,
                 global_guide_ids=g_ids,
@@ -1171,6 +1184,7 @@ class GameLocMcpServer:
                 concurrency=conc,
                 stage_models=sm,
                 selected_doc_ids=sel_docs,
+                game_dir=gd_val,
             )
             return _tool_result("界面偏好已保存", {"ok": True, "ui_prefs": saved_ui})
 
@@ -1201,6 +1215,7 @@ class GameLocMcpServer:
             conc = int(args.get("concurrency")) if args.get("concurrency") is not None else None
             sm = args.get("stage_models") if isinstance(args.get("stage_models"), dict) else None
             sel_docs = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
+            gd_val = str(args.get("game_dir")) if args.get("game_dir") is not None else None
             saved_ui = self._update_ui_prefs(
                 workspace=ws_str,
                 global_guide_ids=g_ids,
@@ -1208,6 +1223,7 @@ class GameLocMcpServer:
                 concurrency=conc,
                 stage_models=sm,
                 selected_doc_ids=sel_docs,
+                game_dir=gd_val,
             )
             return _tool_result("界面偏好已保存", {"ok": True, "ui_prefs": saved_ui})
 
@@ -2070,6 +2086,7 @@ class GameLocMcpServer:
             conc = int(args.get("concurrency")) if args.get("concurrency") is not None else None
             sm = args.get("stage_models") if isinstance(args.get("stage_models"), dict) else None
             sel_docs = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
+            gd_val = str(args.get("game_dir")) if args.get("game_dir") is not None else None
             saved_ui = self._update_ui_prefs(
                 workspace=ws_str,
                 global_guide_ids=g_ids,
@@ -2077,6 +2094,7 @@ class GameLocMcpServer:
                 concurrency=conc,
                 stage_models=sm,
                 selected_doc_ids=sel_docs,
+                game_dir=gd_val,
             )
             return _tool_result("界面偏好已保存", {"ok": True, "ui_prefs": saved_ui})
 

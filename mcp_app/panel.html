@@ -546,9 +546,14 @@ label.chk input { accent-color: var(--accent-primary); }
       <div class="card">
         <div class="card-head">
           <div class="section-title"><span class="bar-blue"></span>游戏目录与工作区</div>
-          <select id="recent-select" style="width:auto;max-width:210px;">
-            <option value="">最近工作区...</option>
-          </select>
+          <div class="row-nowrap" style="gap:8px;align-items:center;">
+            <span class="muted-sm" style="white-space:nowrap;">当前工作区</span>
+            <select id="recent-select" style="width:auto;max-width:210px;">
+              <option value="">最近工作区...</option>
+            </select>
+            <button class="btn" id="btn-new-ws" title="清空下方表单，准备新建工作区">新建</button>
+            <button class="btn btn-primary" id="btn-save-ws" title="将当前工作区与游戏目录保存入库">保存</button>
+          </div>
         </div>
         <div class="field">
           <label>游戏根目录（严格只读，绝不直接改写）</label>
@@ -1449,7 +1454,9 @@ label.chk input { accent-color: var(--accent-primary); }
     };
   }
 
-  function saveUiPrefsSilent(includeDocSelection = false) {
+  let lastRenderedWs = null;
+
+  function saveUiPrefsSilent(includeDocSelection = false, includeGameDir = false) {
     const ws = $("inp-workspace") ? $("inp-workspace").value.trim() : "";
     const wId = $("sel-work-guide") ? $("sel-work-guide").value : "";
     const payload = {
@@ -1462,6 +1469,9 @@ label.chk input { accent-color: var(--accent-primary); }
     };
     if (includeDocSelection && ws && docSelectionLoadedWs === ws) {
       payload.selected_doc_ids = [...selectedDocIds];
+    }
+    if (includeGameDir && ws && $("inp-game-dir")) {
+      payload.game_dir = $("inp-game-dir").value.trim();
     }
     callTool("app_style_guides", payload).catch(() => {});
   }
@@ -2150,6 +2160,45 @@ label.chk input { accent-color: var(--accent-primary); }
     openModal("modal-guide");
   }
 
+  function resetWorkspaceView(clearInputs = false) {
+    if (injectPollTimer) {
+      clearInterval(injectPollTimer);
+      injectPollTimer = null;
+      if ($("btn-inject")) $("btn-inject").disabled = false;
+      if ($("btn-inject-minimal")) $("btn-inject-minimal").disabled = false;
+    }
+    if (clearInputs) {
+      if ($("recent-select")) $("recent-select").value = "";
+      if ($("inp-game-dir")) $("inp-game-dir").value = "";
+      if ($("inp-workspace")) $("inp-workspace").value = "";
+      selectedDocIds.clear();
+      docSelectionLoadedWs = null;
+      lastRenderedWs = "";
+    }
+    $("badge-engine").textContent = "未加载"; $("badge-engine").className = "badge";
+    $("badge-state").textContent = "—"; $("badge-state").className = "badge";
+    $("ws-adapter-hint").textContent = "";
+    $("kpi-docs").textContent = "0 / 0";
+    $("kpi-units").textContent = "0 / 0";
+    $("kpi-patches").textContent = "0";
+    $("backup-count").textContent = "0 个备份";
+    const rpgFontCard = $("card-rpg-font");
+    if (rpgFontCard) rpgFontCard.style.display = "none";
+    $("docs-summary").textContent = "未载入工作区";
+    $("doc-list").innerHTML = "";
+    $("btn-approve-pilot").style.display = "none";
+    $("pilot-preview-wrap").style.display = "none";
+    $("proofread-box").style.display = "none";
+    if ($("detect-box")) $("detect-box").textContent = "";
+    if ($("validate-issues")) {
+      $("validate-issues").textContent = "";
+      $("validate-issues").style.display = "none";
+    }
+    if ($("inject-progress-text")) $("inject-progress-text").textContent = "";
+    if ($("deploy-log")) $("deploy-log").textContent = "";
+    updatePipelineProgress(null, null);
+  }
+
   function renderDashboard(d) {
     dashboard = d;
 
@@ -2165,11 +2214,19 @@ label.chk input { accent-color: var(--accent-primary); }
     if (d.active_workspace && !$("inp-workspace").value) $("inp-workspace").value = d.active_workspace;
 
     // Workspace & Documents
+    const normPath = (p) => String(p || "").replace(/[\\/]+/g, "/").replace(/\/+$/, "").toLowerCase();
     const wsInfo = d.workspace_info;
+    const curWsRaw = (wsInfo && wsInfo.workspace) || d.active_workspace || "";
+    const curWsNorm = normPath(curWsRaw);
+    const wsChanged = lastRenderedWs !== curWsNorm;
+    if (curWsRaw && (wsChanged || !$("inp-workspace").value)) {
+      $("inp-workspace").value = curWsRaw;
+    }
+
     if (wsInfo && wsInfo.manifest) {
       const mf = wsInfo.manifest;
       const prog = wsInfo.progress;
-      $("inp-game-dir").value = mf.game_dir || $("inp-game-dir").value;
+      $("inp-game-dir").value = mf.game_dir || (d.ui_prefs && d.ui_prefs.game_dir) || "";
       $("inp-workspace").value = wsInfo.workspace;
       $("badge-engine").textContent = mf.adapter_name + " (" + mf.engine_family + ")";
       $("badge-engine").className = "badge info";
@@ -2265,8 +2322,43 @@ label.chk input { accent-color: var(--accent-primary); }
         $("proofread-box").textContent = "【最近校对报告 " + (pr.updated_at || "") + "】主力挑刺 " + pr.total_flagged + " 条 | 领航采纳 " + pr.total_applied + " 条 | 驳回 " + pr.total_rejected + " 条";
       } else $("proofread-box").style.display = "none";
     } else {
+      $("inp-game-dir").value = (d.ui_prefs && d.ui_prefs.game_dir) || "";
       $("badge-engine").textContent = "未加载"; $("badge-engine").className = "badge";
       $("badge-state").textContent = "—"; $("badge-state").className = "badge";
+      $("ws-adapter-hint").textContent = "";
+      $("kpi-docs").textContent = "0 / 0";
+      $("kpi-units").textContent = "0 / 0";
+      $("kpi-patches").textContent = "0";
+      const rpgFontCard = $("card-rpg-font");
+      if (rpgFontCard) rpgFontCard.style.display = "none";
+      $("docs-summary").textContent = "未载入工作区";
+      $("doc-list").innerHTML = "";
+      $("btn-approve-pilot").style.display = "none";
+      $("pilot-preview-wrap").style.display = "none";
+      $("proofread-box").style.display = "none";
+    }
+
+    if (wsChanged) {
+      if (injectPollTimer) {
+        clearInterval(injectPollTimer);
+        injectPollTimer = null;
+        if ($("btn-inject")) $("btn-inject").disabled = false;
+        if ($("btn-inject-minimal")) $("btn-inject-minimal").disabled = false;
+      }
+      if ($("detect-box")) $("detect-box").textContent = "";
+      if ($("validate-issues")) {
+        $("validate-issues").textContent = "";
+        $("validate-issues").style.display = "none";
+      }
+      const patchCnt = (wsInfo && wsInfo.progress && Array.isArray(wsInfo.progress.patch_files)) ? wsInfo.progress.patch_files.length : 0;
+      if ($("inject-progress-text")) {
+        $("inject-progress-text").textContent = patchCnt > 0 ? ("当前工作区已产出补丁：" + patchCnt + " 个文件") : "";
+      }
+      const backupsArr = d.backups || [];
+      if ($("deploy-log")) {
+        $("deploy-log").textContent = (backupsArr.length > 0 && backupsArr[0].backup_id) ? ("最近备份 ID: " + backupsArr[0].backup_id) : "";
+      }
+      lastRenderedWs = curWsNorm;
     }
 
     $("backup-count").textContent = (d.backups || []).length + " 个备份";
@@ -2427,9 +2519,7 @@ label.chk input { accent-color: var(--accent-primary); }
 
     // Tab 3: Work Guide Dropdown (auto-bind saved preference or matching workspace guide)
     const selWork = $("sel-work-guide");
-    const normPath = (p) => String(p || "").replace(/[\\/]+/g, "/").replace(/\/+$/, "").toLowerCase();
-    const curWsNorm = normPath(d.active_workspace || $("inp-workspace").value.trim());
-    let prevWork = selWork.value || (uiPrefs.work_guide_id || "");
+    let prevWork = wsChanged ? (uiPrefs.work_guide_id || "") : (selWork.value || (uiPrefs.work_guide_id || ""));
     if (!prevWork && curWsNorm) {
       const matched = wList.find((w) => w.workspace && normPath(w.workspace) === curWsNorm);
       if (matched) prevWork = matched.id;
@@ -2865,15 +2955,37 @@ label.chk input { accent-color: var(--accent-primary); }
       if (!r.canceled && r.path) {
         $("inp-game-dir").value = r.path;
         if (!$("inp-workspace").value.trim()) $("inp-workspace").value = r.path + "_gameloc_ws";
+        if ($("recent-select").value) saveUiPrefsSilent(false, true);
         showToast("已选择游戏目录");
       }
     } catch (e) { showToast("目录选择失败: " + e.message, 3500); }
+  });
+  $("inp-game-dir").addEventListener("change", () => {
+    if ($("inp-workspace").value.trim() && $("recent-select").value) saveUiPrefsSilent(false, true);
   });
   $("btn-pick-ws").addEventListener("click", async () => {
     try {
       const r = await callTool("app_pick_folder", { title: "选择本地化工作区目录", initial_dir: $("inp-workspace").value.trim() });
       if (!r.canceled && r.path) { $("inp-workspace").value = r.path; showToast("已选择工作区目录"); }
     } catch (e) { showToast("目录选择失败: " + e.message, 3500); }
+  });
+
+  $("btn-new-ws").addEventListener("click", () => {
+    resetWorkspaceView(true);
+    if ($("inp-game-dir")) $("inp-game-dir").focus();
+    showToast("已清空表单，请选择游戏目录与工作区目录后点击「保存」");
+  });
+  $("btn-save-ws").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    const gameDir = $("inp-game-dir").value.trim();
+    if (!ws) return showToast("请先填写或选择本地化工作区目录");
+    try {
+      selectedDocIds.clear();
+      docSelectionLoadedWs = null;
+      const dash = await callTool("app_select_workspace", { workspace: ws, game_dir: gameDir || undefined });
+      renderDashboard(dash);
+      showToast("工作区已保存入库");
+    } catch (e) { showToast("保存失败: " + e.message, 3500); }
   });
 
   $("recent-select").addEventListener("change", async (e) => {
