@@ -1,0 +1,175 @@
+# 已适配引擎技术档案与逆向避坑指南（`ENGINES.md`）
+
+本文档记录 `antigravity-gameloc` 截至目前已完成适配的所有游戏引擎的**底层格式、适配思路、回封策略、EXE 中文补丁方案以及实机踩坑总结**，旨在作为后续扩展新引擎的复用手册，避免重复踩坑。
+
+---
+
+## 一、已适配引擎总览
+
+### 1. 纯 Python 原生适配器（零外置依赖，开箱即用）
+
+| Priority | 适配器名 | 引擎族 | 模块路径 | 实机验证代表作 |
+| :---: | :--- | :---: | :--- | :--- |
+| `10` | `bgi_bsi` | `adv` | `adapters/adv/bgi_bsi.py` | 《巧克甜恋2》（Amairo Chocolate 2） |
+| `15` | `rpgmaker_rgss3` | `rpg` | `adapters/rpg/rpgmaker_rgss.py` | 《Fall in Labyrinth》《风巢之门》 |
+| `18` | `eushully_sys4` | `adv` | `adapters/adv/eushully_sys4.py` | 《天冥のコンキスタ》（天冥的征服者） |
+| `18` | `miris_daf` | `adv` | `adapters/adv/miris_daf.py` | 《月陽炎 DVD Edition》（本篇 + FD） |
+| `18` | `tyrano_asar` | `adv` | `adapters/adv/tyrano_asar.py` | 《CompanyTrip》 |
+| `19` | `lucifen_lpk` | `adv` | `adapters/adv/lucifen_lpk.py` | 《SHUFFLE！Essence＋》 |
+| `20` | `rpgmaker_mv_mz` | `rpg` | `adapters/rpg/rpgmaker_mv_mz.py` | RPG Maker MV / MZ 标准工程 |
+| `30` | `unity_xunity` | `rpg` | `adapters/rpg/unity_text.py` | Unity XUnity 工程 |
+
+### 2. 外置 CLI 桥接适配器（按需放入 `bin/<family>/` 或系统 `PATH`）
+
+| Priority | 适配器名 | 引擎族 | 所需工具 | 覆盖引擎 |
+| :---: | :--- | :---: | :--- | :--- |
+| `50` | `msgtool` | `adv` | `bin/adv/msg-tool.exe` | Kirikiri / Artemis / CatSystem2 / Majiro / WillPlus |
+| `80` | `vntextpatch` | `adv` | `bin/adv/VNTextPatch.exe` | RealLive (`SEEN.TXT`) / Siglus (`Scene.pck`) / AdvHD (`.ws2`) |
+
+---
+
+## 二、跨引擎通用适配思路与高危避坑总纲
+
+在动手适配任意新引擎前，先对照本清单逐项核查，可省掉 80% 的实机返工：
+
+### 1. 回封策略优先级（从最稳到次选）
+1. **散落文件覆盖优先于重打大包**：如 Eushully SYS4 根目录散落 `.BIN` 优先级高于 `DATA*.ALF` / `APPEND*.ALF`；RGSS3 改名禁用 `Game.rgss3a` 后直接读散落 `Data/*.rvdata2`。能散落覆盖就绝不重打几 GB 的资源大包。
+2. **指针表末尾追加（零字节码移动）**：如 Lucifen `SOB0`（Subtable 4 重定位）与 Eushully SYS4 `.BIN`（追加到 `code_and_strings` 末尾并仅平移 `tbl1/2/3` 头偏移）。不移动任何字节码指令与跳转目标，支持任意长度译文。
+3. **内联变长指令流 + 跳转重定位**：如 Studio Mebius `SNR\x1a`，若文本内联在字节码中，必须同步重定位所有跳转/分支指令的目标偏移。
+4. **每次回封必须立即反解析自检**：写出 `05_patch_output/` 前立刻用自己的解析器 `parse_*` 校验一遍，杜绝写出损坏二进制。
+
+### 2. GBK 编码与中日同形汉字铁律
+- **严禁因 `tr == unit.source` 跳过回写！**
+  - 一旦游戏主程序切换到 GBK（CP936），像 `天使`、`魔族`、`魔王`、`……！`、`悠志郎` 这类中日字形完全一致的词，**CP932 字节与 GBK 字节完全不同**（例如 `天使` 的 CP932 字节在 GBK 下会渲染成 `揤巊`、`魔族` 会变成 `柂懕`）。
+  - 正确写法：仅当 `tr.encode("gbk") == unit.source.encode("cp932")`（纯 ASCII）时才可跳过，其余 CJK/全角符号必须强制按 GBK 重编码写回。
+- **未进入译文池的纯系统/图鉴脚本不能漏**：
+  - 很多图鉴/配置脚本（如 `INFOCH.BIN`/`INFOSK.BIN`/`INFOVO.BIN`/`CHECKCONFIG.BIN`）不含普通日文对白，容易被提取器跳过，但里面藏着 Shift-JIS 全角占位符（`？？？？` 在 GBK 下变 `丠丠丠丠`）或日文字体名（`ＭＳ ゴシック` 变 `俵倣 僑傅憐償`）。回封时应对全量脚本做一次轻量纯符号/字体名转码扫描。
+
+### 3. Win32 老 ADV 引擎免 LE（免转区）中文显示「五件套」
+仅改 `CreateFontA` 的字符集远远不够，实机排查下来完整链路包含 5 环：
+1. **字符集**：`SHIFTJIS_CHARSET (0x80)` 或 `DEFAULT_CHARSET (0x01)` → `GB2312_CHARSET (0x86)`。
+2. **CRT Locale**：若引擎内部调用 `setlocale(LC_CTYPE, "jpn" / "japanese")` 后走 `mbstowcs_s`，GBK 字节会触发 `EILSEQ` 并直接 `__fastfail(0xC0000409)` 闪退，必须同步改为 `"chs"`。
+3. **双字节首字节范围 + 全量半角片假名判定**：
+   - 将 `(c >= 0x81 && c <= 0x9F) || (c >= 0xE0 && c <= 0xFC)` 放宽至 `0x81..0xFE`；
+   - **彻底扫清所有半角片假名 `0xA0..0xDF` 单字节判定**（包括 `lea eax, [reg-0xA0]; cmp ax, 0x3F`、`add al, 0x60; cmp al, 0x3F`、`lea eax, [reg+0x60]; cmp al, 0x3F` 等变体）。漏掉哪怕 1~3 处，不仅会导致正文出 `?`/乱码，更会因为同一函数内按 1 字节/2 字节推进不一致而引发 **`0xC0000374` 堆损坏闪退**。
+4. **默认日文字体名 + 字体表越界兜底**：替换 `ＭＳ ゴシック` / `ＭＳ Ｐ明朝` / `IPA Pゴシック` / `IPA P明朝` / `MS UI Gothic` 为中文字体（`黑体`/`宋体`/`SimHei`），并检查字体查表返回 `-1` 时的数组越界崩溃。
+5. **窗口标题局部修补**：若索引头（如 `SYS4INI.BIN`）同时参与 DLC/Append 校验与存档/注册表路径拼接，**不要直接改索引头**；直接将 `CreateWindowExA` 的 `lpWindowName` 参数重定向至 `.rdata` 尾部空闲对齐槽中的 GBK 标题，零副作用。
+
+### 4. 实机崩溃与异常的最高效排查套路
+- **闪退必抓 CrashDump（`.dmp`）反汇编**：不要盲猜，直接从崩溃寄存器 + 调用栈定位精确 VA 与抛异常源头（例如 `std::out_of_range` 定位到 `FindFontIndexByName` 返回 `-1`）。
+- **善用引擎内置日志**：例如 Eushully `SYS4REG.INI` 开启 `OutErrorLog=1` 后，`Error.log` 直接吐出 `MF_MEDIA_ENGINE_EVENT_ERROR , 4` 与缺失字体警告。
+- **异常现象先做原版目录二进制对比**：遇到特定界面黑屏/无动画（如天冥整备界面黑背景），先对比两份游戏目录的关键资源包头字节，避免把原游戏脱壳包自带的加密残包（如未解密的 `DATA5.ALF`）当成补丁 Bug 排查。
+
+---
+
+## 三、逐引擎详细技术档案
+
+### 1. `eushully_sys4` — Eushully AGE / System 4（ADV / SLG）
+- **实机验证**：《天冥のコンキスタ》（天冥的征服者，含 APPEND01~03/11，605 个 `.BIN`，333 份补丁产出）。
+- **底层格式**：
+  - 索引文件 `SYS4INI.BIN`（`S4IC482 `）与 `APPEND*.AAI`（`S4AC482 `），头部后接 LZSS 压缩的归档名列表与文件索引表；根目录散落 `.BIN` 优先级高于 `.ALF` 归档内同名文件。
+  - 脚本 `.BIN`（`SYS4482 `）：固定头含 `tbl1/2/3` 计数与字偏移，正文区 `code_and_strings` 以 32-bit word 对齐，字符串池采用**按位取反（`^ 0xFF`）**存储的 CP932 串。
+- **提取与回封思路**：
+  - 仅将含可译文本或含符号/字体修补项的 `.BIN` 缓存至 `01_unpacked/bins/`（避免复制数 GB `.ALF`），按功能域归组为 `db_*` 与 `script_*`。
+  - 回封采用**末尾无损追加**：将 GBK 译文按位取反并 4 字节对齐追加到 `code_and_strings` 末尾，仅改写对应字节码 word 的字符串偏移并平移 `tbl1/2/3` 头偏移，零指令移位。
+  - 自动处理振假名（Ruby）合并与清空槽位。
+- **关键避坑点**：
+  1. **操作码碰撞误判**：`[85, 3, var_id, 0, 2]` 后紧跟操作码 `402` 时，通用扫描器会把整数 `2` 与操作码 `402` 误判为 `(type=2, str_off=402)`，覆写后直接报 `FILE=GSINIT.BIN COMMAND=-(786)`。已通过 `_is_false_positive_str_operand()` 在提取与回封双端拦截。
+  2. **`AGE.EXE` 8 类原生补丁**（`patch_eushully_exe_gbk`）：
+     - `locale_patched=2`（`"jpn"`/`"japanese"` → `"chs"`，根治 `mbstowcs_s` `0xC0000409`）；
+     - `logfont_patched=12`（`0x01` → `0x86`）；
+     - `sjis_lead_patched=2`（`0xA0` → `0xFF`）；
+     - `halfwidth_patched=24`（覆盖 32-bit `lea -0xA0`、8-bit `add al, 0x60`、ADV 打字机 `lea eax, [ecx+0x60]` 全部 24 处，同时根治 `?` 乱码与快点 `0xC0000374` 堆损坏）；
+     - `font_fallback_patched=2`（修补 `0x004912C8` / `0x00491A4B`，阻止 `FindFontIndexByName(-1)` 触发 `vector::at(-1)` `std::out_of_range` 启动闪退）；
+     - `fonts_patched=7`（`ＭＳ ゴシック`/`ＭＳ Ｐ明朝`/`IPA Pゴシック`/`IPA P明朝`/`MS UI Gothic` → `黑体`/`宋体`/`SimHei`）；
+     - `title_patched=1`（通过 `_resolve_sys4_window_title()` 从 `SYS4INI.BIN` + 已译字体预览串自动提取中文标题，仅改 `CreateWindowExA` `lpWindowName`，不碰 `SYS4INI.BIN` 从而保护 `APPEND*.AAI` 校验与存档）；
+     - `laa_patched=1`（4GB LAA）。
+  3. **未缓存系统脚本**：`INFOCH`/`INFOCL`/`INFOIT`/`INFOSK`/`INFOVO`/`HISTORY`/`SETEROS`/`CHECKCONFIG.BIN` 不含普通对白但含 `？？？？` 与日文字体名，需由 `collect_sys4_symbol_and_font_fixes()` 全量扫描补入。
+  4. **存档与视频包注意事项**：不转区直开存档位于 `%LOCALAPPDATA%\Eushully\<ANSI乱码标题>\SAVE`，建议仅复制原版 `SAVE` 内文件（勿覆盖 `SYS4REG.INI` 避免带入旧日文字体）；若整备界面黑背景卡顿且 `Error.log` 报 `MF_MEDIA_ENGINE_EVENT_ERROR , 4`，检查 `DATA5.ALF` 是否为未解密加密包（正常包头应为明文 `ftypmp42`）。
+
+---
+
+### 2. `lucifen_lpk` — Lucifen LPK1 / SOB0+SOB2（ADV）
+- **实机验证**：《SHUFFLE！Essence＋》（21 文档 / 42,210 条，回封耗时约 13 秒）。
+- **底层格式**：
+  - `SCRIPT.LPK`（`LPK1`）：由封包基名派生密钥，`rol4`/`ror` 索引解密 + Trie 目录树 + LZSS 压缩 + nibble-swap/XOR `0x5D` 内容加密。
+  - 脚本 `SOB0`（剧情脚本）与 `SOB2`（含二进制配置/列表，需过滤非文本与 `ll_app.inf`）。
+- **提取与回封思路**：
+  - `SOB0` 通过 **Subtable 4 重定位表**将译文无损追加到数据区末尾，仅更新指针表；说话人/语音/控制标签在提取时剥离展示、回封时原样拼回。
+  - 支持增量回封，未改动脚本字节级原样保留。
+- **关键避坑点**：
+  - `patch_lucifen_exe_gbk()` 需同步修补 `CreateFontA` 字符集（`0x80` → `0x86`）、3 处日文字体名以及 **75 处 Shift-JIS 首字节判定**（放宽至 `0x81..0xFE`），否则大量 GBK 汉字错位乱码。
+  - 菜单/环境设置文本多为图片资产，系统弹窗文本在 EXE 资源/字符串中。
+
+---
+
+### 3. `miris_daf` — Studio Mebius DAF / SNR（ADV）
+- **实机验证**：《月陽炎 DVD Edition》（本篇 13 文档 + FD 11 文档，共 24 文档 / 36,215 条）。
+- **底层格式**：
+  - `DAF\x1a` 封包 + `SNR\x1a` 变长指令流脚本（MSB-first CRC-32 + 双层 XOR + zlib 压缩）。
+- **提取与回封思路**：
+  - 去重提取说话人至 `db_names`（`field_name="speaker_name"`）；按路线/章节合理合并文档，Stage 3 飞轮按 `doc_id` 物理隔离 `story_state`，使混在同一目录的本篇与 FD 互不串戏。
+  - 重建 `SNR` 变长记录时同步重定位全部跳转指令目标偏移。
+- **关键避坑点**：
+  - `patch_miris_exe_gbk()` 必须同步修补字符集、字体与硬编码 UI 字符串，并且**所有回写文本统一按 GBK 编码**（禁止同形词回退 CP932）。
+  - 旧日文存档内嵌的章节摘要文本在直开中文版时可能带原 CP932 乱码，新开游戏或重新推进后正常。
+
+---
+
+### 4. `rpgmaker_rgss3` — RPG Maker VX Ace（RPG）
+- **实机验证**：《Fall in Labyrinth》（373 文档 / 24,966 条 / 371 份 `.rvdata2`）、《风巢之门》。
+- **底层格式**：
+  - `Game.rgss3a` 加密封包 + Ruby Marshal 4.8 二进制序列化 `Data/*.rvdata2`（`Map*.rvdata2`、`CommonEvents.rvdata2`、`Actors/Items/Skills/Weapons/Armors/Enemies/States/System.rvdata2`、`Scripts.rvdata2`）。
+- **提取与回封思路**：
+  - 纯 Python 实现 `rgss3a.py` 与 `ruby_marshal.py`，保留 Ruby 对象图、符号引用与编码标记无损往返。
+  - 扩展提取：`Scripts_UI` 通用菜单/战斗/遇敌/结算文本、`<図鑑特徴:...>` 注释、CommonEvents 变量字符串与安全脚本显示文本。
+  - **RPG 专属中文字体注入**：自动在 `Main` 脚本前插入（而非脚本列表末尾，防尾部空槽导致不执行），默认注入思源黑体（`Noto Sans SC`）并拦截日文字体回退。
+- **关键避坑点**：
+  - 保留黑屏居中字幕的前导空行与全角缩进（回写校验与清洗只用 `.rstrip()` 不可 `.strip()`）。
+  - 部署时若目标目录存在 `Game.rgss3a`，引擎优先读封包而非散落 `.rvdata2`，需自动解包缺失资源并将 `Game.rgss3a` 改名为 `.gameloc_bak`（回滚时自动还原）。
+  - RGSS3 控制符（`\t[79]`、`\c[n]`、`if(s[n])` 等）需在 `core/token_guard.py` 严格计数护栏，防止译文破坏条件显示。
+
+---
+
+### 5. `bgi_bsi` — BGI / Ethornell（ADV）
+- **实机验证**：《巧克甜恋2》（Amairo Chocolate 2，14 文档 / 16,696 条）。
+- **底层格式**：BGI 字节码脚本、Steam `._bsi`、`BURIKO ARC20` + `DSC 1.00` 压缩封包。
+- **特性**：支持 `--merge-h` 合并/拆分模式，支持 `.arc` 无损字节级往返与散落脚本覆盖。
+
+---
+
+### 6. `tyrano_asar` / `rpgmaker_mv_mz` / `unity_xunity` & 外置 CLI 桥接
+- **`tyrano_asar`**：支持 Electron `resources/app.asar` 流式重打包与散落 `.ks` 剧本（实测《CompanyTrip》）。
+- **`rpgmaker_mv_mz`**：支持 MV（`www/data/*.json`）与 MZ（`data/*.json`），含 MZ 事件码 `101` 说话人与 `401` 多行对话重排。
+- **`unity_xunity`**：与 `XUnity.AutoTranslator` 映射表双向对接。
+- **`msgtool` / `vntextpatch`**：桥接开源 CLI 工具覆盖 Kirikiri / Artemis / CatSystem2 / Majiro / WillPlus / RealLive / Siglus / AdvHD。
+
+---
+
+## 四、在 Antigravity 中扩展新引擎的标准流程
+
+遇到尚未适配的新引擎时，按以下 **4 步协作法** + **5 条硬规范** 驱动 Agent 完成逆向与接入：
+
+### 1. 标准 4 步协作法
+1. **只读侦察与引擎定性**：
+   > `帮我看下 <游戏根目录路径>，识别一下是什么引擎、封包和脚本格式，能不能捞到文本，先别动代码。`
+   - 扫描目录结构、封包 Magic Header 与主程序 PE 字符串，确认是否已被现有适配器或开源工具覆盖。
+2. **逆向验证与全量摸底**：
+   - 在临时 `scratch/` 编写只读探针脚本，逆向封包加密/压缩、脚本结构、控制符清单，并统计全量条目与检查主程序 `.exe` 的字符集/Locale/半角判定。
+3. **实现适配器 + 双向单测 + 真实封包自检**：
+   - 创建 `adapters/<adv|rpg>/<engine>.py`，注册进 `adapters/registry.py`，补充 `tests/test_<engine>_roundtrip.py`，并对真实游戏跑通「探测 → 提取 → 模拟译文回封 → 反解析校验」。
+4. **重连 MCP 服务 + 最小补丁实机试水**：
+   - 修改适配器后在插件管理中**重启/重连 `antigravity-gameloc` MCP 服务**；先利用工作台的「生成最小补丁」按钮翻译开篇几十句部署实测，确认字体、换行、存档、图鉴、视频背景均无异常后再全量开跑。
+
+### 2. 适配器开发 5 条硬规范（严禁破坏 `core/` 跨引擎契约）
+1. **文件与基类**：新建 `adapters/<adv|rpg>/<engine>.py`，继承 `adapters.base.GameAdapter`。
+2. **唯一元信息**：声明 `name`、`family`（`"adv"`/`"rpg"`）与 `priority`（纯 Python 原生 `10~40`，外置 CLI `50~90`）。
+3. **轻量只读 `detect(game_dir)`**：只读目录特征与文件头 Magic，严禁在探测阶段读入数百 MB 音视频包。
+4. **规范提取 `extract(game_dir, workspace, options)`**：
+   - 调用 `workspace.ensure_layout()`，原件只读备份至 `workspace.unpacked_dir`；
+   - 合理合并文档（建议 15~40 份，利于飞轮与纪元缓存），`TextUnit.meta` 存精确回写坐标，`tokens` 走 `extract_critical_tokens()`；
+   - 保存 document map、写出 `03_to_translate/`、更新 `manifest.json`（`new_state="extracted"`）。
+5. **安全回封 `inject(workspace, translated_docs, options)` 与注册**：
+   - 首行调用 `workspace.assert_adapter_locked(self.name)`；
+   - 从 `workspace.unpacked_dir` 读取干净原件回填并写出到 `workspace.patch_output_dir`，写出前执行反解析自检；
+   - 注册到 `adapters/registry.py` 的 `create_default_registry()`，补充双向单测，并**同步把新引擎的适配思路与避坑点追加到本文档**。

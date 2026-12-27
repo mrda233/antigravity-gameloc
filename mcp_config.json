@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "gameloc": {
+      "command": "cmd",
+      "args": [
+        "/d",
+        "/c",
+        "${PLUGIN_ROOT}\\scripts\\run_python.cmd",
+        "-u",
+        "${PLUGIN_ROOT}\\mcp_app\\mcp_server.py",
+        "--plugin-root",
+        "${PLUGIN_ROOT}",
+        "--data-dir",
+        "${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

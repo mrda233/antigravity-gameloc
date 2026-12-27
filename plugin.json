@@ -1,0 +1,12 @@
+{
+  "name": "antigravity-gameloc",
+  "displayName": "GameLoc 游戏本地化",
+  "version": "0.6.0",
+  "logo": "assets/logo.svg",
+  "description": "Zero-dependency game localization engineering plugin for ADV/Galgame and JRPG engines: engine detection, text extraction with [#0001] anchors, control-token circuit breaker, patch repacking, Mode B automated translation pipeline, 06_game_backup rollback, and side-pane workbench.",
+  "suggestedPrompts": [
+    "打开 GameLoc 侧边栏面板并探测一个游戏目录的引擎类型",
+    "提取指定游戏目录的文本到标准工作区，并导出 RPG 术语表",
+    "校验 04_translated/ 译文完整性并回封生成游戏补丁"
+  ]
+}

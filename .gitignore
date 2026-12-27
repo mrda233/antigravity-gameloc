@@ -1,0 +1,31 @@
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+
+# Local runtime data & secrets
+data/
+*.env
+*.key
+
+# Local real-game tests (contain local paths)
+tests/local/
+
+# DevHandoff & local planning notes
+.handoff/
+/PHASE*_PLAN.md
+/PROJECT_PLAN.txt
+
+# External downloaded CLI binaries
+bin/adv/*
+!bin/adv/.gitkeep
+bin/rpg/*
+!bin/rpg/.gitkeep
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak

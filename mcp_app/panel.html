@@ -1,0 +1,3750 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>GameLoc — 游戏本地化工作台</title>
+<style>
+:root {
+  --host-top-inset: 44px;
+  --bg-primary: var(--color-background-primary, #ffffff);
+  --bg-secondary: var(--color-background-secondary, #f7f8fa);
+  --bg-tertiary: var(--color-background-tertiary, #eef1f5);
+  --bg-info: var(--color-background-info, #eaf2ff);
+  --bg-success: var(--color-background-success, #e7f6ec);
+  --bg-warning: var(--color-background-warning, #fff6e0);
+  --bg-danger: var(--color-background-danger, #fdecec);
+
+  --text-primary: var(--color-text-primary, #1f2328);
+  --text-secondary: var(--color-text-secondary, #59636e);
+  --text-tertiary: var(--color-text-tertiary, #818b98);
+  --text-info: var(--color-text-info, #1d5bd6);
+  --text-success: var(--color-text-success, #1a7f37);
+  --text-warning: var(--color-text-warning, #9a6700);
+  --text-danger: var(--color-text-danger, #cf222e);
+
+  --border-primary: var(--color-border-primary, #d8dee6);
+  --border-secondary: var(--color-border-secondary, #eaeef2);
+  --ring-primary: var(--color-ring-primary, #2563eb);
+  --accent-primary: #2b59c3;
+  --accent-primary-hover: #2148a3;
+  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --modal-shadow: 0 20px 50px rgba(15, 23, 42, 0.22);
+  --font-sans: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+[data-theme="dark"] {
+  --bg-primary: var(--color-background-primary, #14171c);
+  --bg-secondary: var(--color-background-secondary, #1b1f27);
+  --bg-tertiary: var(--color-background-tertiary, #252a34);
+  --bg-info: var(--color-background-info, #182b49);
+  --bg-success: var(--color-background-success, #132e1f);
+  --bg-warning: var(--color-background-warning, #3a2b10);
+  --bg-danger: var(--color-background-danger, #3f181c);
+
+  --text-primary: var(--color-text-primary, #e6edf3);
+  --text-secondary: var(--color-text-secondary, #9da7b3);
+  --text-tertiary: var(--color-text-tertiary, #768390);
+  --text-info: var(--color-text-info, #6cb0ff);
+  --text-success: var(--color-text-success, #3fb950);
+  --text-warning: var(--color-text-warning, #e3b341);
+  --text-danger: var(--color-text-danger, #f85149);
+
+  --border-primary: var(--color-border-primary, #2f3642);
+  --border-secondary: var(--color-border-secondary, #232832);
+  --accent-primary: #3b6fd8;
+  --accent-primary-hover: #4d80e6;
+  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  --modal-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; height: 100%;
+  background: var(--bg-primary); color: var(--text-primary);
+  font-family: var(--font-sans); font-size: 13px; line-height: 1.5;
+}
+
+.shell {
+  display: flex; flex-direction: column; height: 100vh;
+  padding-top: max(44px, var(--host-top-inset, 44px));
+  overflow: hidden;
+}
+
+/* Header */
+.topbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 16px; background: var(--bg-primary);
+  border-bottom: 1px solid var(--border-secondary);
+  flex-shrink: 0;
+}
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; min-width: 0; flex-wrap: wrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-success); flex-shrink: 0; }
+.dot.off { background: var(--text-tertiary); }
+
+/* Equal-width Navigation Tabs (Translate-Helper style) */
+.tabs {
+  display: grid; grid-template-columns: repeat(5, 1fr);
+  padding: 6px 12px 0; background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-primary);
+  flex-shrink: 0; gap: 4px;
+}
+.tab {
+  padding: 8px 6px; border: 1px solid transparent; border-bottom: none;
+  background: transparent; cursor: pointer; text-align: center;
+  color: var(--text-secondary); font-size: 12px; font-weight: 600;
+  border-radius: 8px 8px 0 0; transition: all 0.15s ease;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tab:hover { color: var(--text-primary); background: rgba(127, 127, 127, 0.06); }
+.tab.active {
+  color: var(--text-primary); background: var(--bg-primary);
+  border-color: var(--border-primary);
+  margin-bottom: -1px; padding-bottom: 9px;
+}
+
+.content {
+  flex: 1; overflow-y: auto; padding: 14px 16px 24px;
+  background: var(--bg-primary);
+}
+.pane { display: none; flex-direction: column; gap: 14px; max-width: 1120px; margin: 0 auto; }
+.pane.active { display: flex; }
+
+/* Cards */
+.card {
+  background: var(--bg-secondary); border: 1px solid var(--border-secondary);
+  border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+  box-shadow: var(--card-shadow);
+}
+.subcard {
+  background: var(--bg-primary); border: 1px solid var(--border-primary);
+  border-radius: 9px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px;
+  transition: border-color 0.15s;
+}
+.subcard:hover { border-color: var(--ring-primary); }
+
+.card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.section-title {
+  display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; color: var(--text-primary);
+}
+.bar-blue { width: 3px; height: 18px; border-radius: 2px; background: var(--accent-primary); flex-shrink: 0; }
+.bar-green { width: 3px; height: 18px; border-radius: 2px; background: var(--text-success); flex-shrink: 0; }
+
+/* Badges */
+.badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  background: var(--bg-tertiary); color: var(--text-secondary); white-space: nowrap;
+}
+.badge.ok { background: var(--bg-success); color: var(--text-success); }
+.badge.warn { background: var(--bg-warning); color: var(--text-warning); }
+.badge.err { background: var(--bg-danger); color: var(--text-danger); }
+.badge.info { background: var(--bg-info); color: var(--text-info); }
+
+/* Extract status pill (hidden until triggered) */
+.extract-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11.5px; font-weight: 500; padding: 3px 10px; border-radius: 999px;
+  white-space: nowrap; border: 1px solid transparent;
+}
+.extract-pill .p-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+}
+.extract-pill.running {
+  background: var(--bg-warning); color: var(--text-warning);
+  border-color: rgba(154, 103, 0, 0.25);
+}
+.extract-pill.running .p-dot {
+  background: var(--text-warning);
+  animation: pulseDot 1.1s ease-in-out infinite;
+}
+.extract-pill.done {
+  background: var(--bg-success); color: var(--text-success);
+  border-color: rgba(26, 127, 55, 0.25);
+}
+.extract-pill.done .p-dot { background: var(--text-success); }
+.extract-pill.err {
+  background: var(--bg-danger); color: var(--text-danger);
+  border-color: rgba(207, 34, 46, 0.25);
+}
+.extract-pill.err .p-dot { background: var(--text-danger); }
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
+
+/* Batch translation progress bar */
+.prog-wrap {
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 8px 10px; border-radius: 8px;
+  background: var(--bg-secondary); border: 1px solid var(--border-primary);
+}
+.prog-meta {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 11.5px; color: var(--text-secondary); gap: 8px;
+}
+.prog-track {
+  width: 100%; height: 7px; border-radius: 999px;
+  background: var(--bg-tertiary); overflow: hidden;
+}
+.prog-fill {
+  height: 100%; width: 0%; border-radius: 999px;
+  background: var(--accent-primary);
+  transition: width 0.3s ease;
+}
+.prog-fill.running {
+  background: linear-gradient(90deg, var(--accent-primary) 0%, #60a5fa 50%, var(--accent-primary) 100%);
+  background-size: 200% 100%;
+  animation: progShimmer 1.6s linear infinite;
+}
+.prog-fill.ok { background: var(--text-success); }
+.prog-fill.warn { background: var(--text-warning); }
+.prog-fill.err { background: var(--text-danger); }
+@keyframes progShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* Modal Sub-tabs & Paginated Glossary Rows */
+.subtab-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  flex-wrap: wrap; padding-bottom: 6px; border-bottom: 1px solid var(--border-primary);
+}
+.subtab-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.subtab {
+  padding: 5px 12px; border-radius: 7px; border: 1px solid var(--border-primary);
+  background: var(--bg-primary); color: var(--text-secondary);
+  font-size: 12px; font-weight: 500; cursor: pointer;
+}
+.subtab.active {
+  background: var(--accent-primary); color: #fff; border-color: transparent;
+}
+.g-toolbar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.g-list {
+  display: flex; flex-direction: column; gap: 6px;
+  max-height: 290px; overflow-y: auto; padding-right: 2px;
+}
+.g-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 10px; border-radius: 7px; border: 1px solid var(--border-primary);
+  background: var(--bg-primary); font-size: 12.5px;
+}
+.g-row-text { flex: 1; min-width: 0; word-break: break-word; line-height: 1.45; }
+.g-row-edit {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 9px 10px; border-radius: 8px; border: 1.5px solid var(--accent-primary);
+  background: var(--bg-info);
+}
+.pager {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  flex-wrap: wrap; font-size: 11.5px; color: var(--text-secondary);
+}
+
+/* Layouts */
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.row-nowrap { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 720px) { .grid-2 { grid-template-columns: 1fr; } }
+
+.field { display: flex; flex-direction: column; gap: 5px; width: 100%; }
+.field label { font-size: 12px; color: var(--text-secondary); font-weight: 500; }
+
+/* Inputs */
+input[type="text"], input[type="password"], input[type="number"], select, textarea {
+  width: 100%; padding: 7px 10px; border-radius: 7px;
+  border: 1px solid var(--border-primary); background: var(--bg-primary);
+  color: var(--text-primary); font-family: var(--font-sans); font-size: 12.5px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+input.mono-in, textarea.mono-in { font-family: var(--font-mono); font-size: 12px; }
+textarea { resize: vertical; min-height: 76px; line-height: 1.55; }
+input:focus, select:focus, textarea:focus {
+  outline: none; border-color: var(--ring-primary);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 6px 12px; border-radius: 7px; border: 1px solid var(--border-primary);
+  background: var(--bg-primary); color: var(--text-primary);
+  font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap;
+  transition: all 0.12s ease;
+}
+.btn:hover { background: var(--bg-tertiary); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-sm { padding: 4px 9px; font-size: 11.5px; border-radius: 6px; }
+.btn-primary { background: var(--accent-primary); color: #fff; border-color: transparent; }
+.btn-primary:hover { background: var(--accent-primary-hover); }
+.btn-success { background: var(--text-success); color: #fff; border-color: transparent; }
+.btn-success:hover { filter: brightness(1.08); }
+.btn-danger-outline { color: var(--text-danger); border-color: rgba(207, 34, 46, 0.35); background: var(--bg-primary); }
+.btn-danger-outline:hover { background: var(--bg-danger); }
+.btn-danger { background: var(--text-danger); color: #fff; border-color: transparent; }
+
+/* Segmented Control (Concurrency) */
+.seg-group {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+  background: var(--bg-tertiary); padding: 4px; border-radius: 8px;
+}
+.seg-btn {
+  padding: 6px 8px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 600;
+  cursor: pointer; transition: all 0.15s;
+}
+.seg-btn.active {
+  background: var(--bg-primary); color: var(--text-info);
+  border-color: rgba(37, 99, 235, 0.35); box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+}
+
+/* Linear Workflow Stepper (Phase 5.7C) */
+.stepper { display: flex; flex-direction: column; gap: 0; margin-top: 4px; }
+.step-item { display: flex; gap: 12px; position: relative; padding-bottom: 12px; }
+.step-item:last-child { padding-bottom: 0; }
+.step-rail { display: flex; flex-direction: column; align-items: center; width: 24px; flex-shrink: 0; }
+.step-node {
+  width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; border: 2px solid var(--border-primary);
+  background: var(--bg-primary); color: var(--text-secondary); z-index: 1; flex-shrink: 0;
+}
+.step-line { width: 2px; flex: 1; background: var(--border-primary); margin: 3px 0; min-height: 16px; }
+.step-item:last-child .step-line { display: none; }
+.step-item.done .step-node { border-color: var(--text-success); color: var(--text-success); background: var(--bg-success); }
+.step-item.done .step-line { background: var(--text-success); }
+.step-item.active .step-node { border-color: var(--accent-primary); color: var(--accent-primary); background: var(--bg-info); }
+.step-item.warn .step-node { border-color: var(--text-warning); color: var(--text-warning); background: var(--bg-warning); }
+.step-item.locked .step-node { border-color: var(--border-secondary); color: var(--text-tertiary); background: var(--bg-secondary); }
+.step-item.locked .step-body { opacity: 0.62; }
+.step-body { flex: 1; min-width: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding-top: 1px; flex-wrap: wrap; }
+.step-main { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 6px; }
+.step-side { width: 320px; max-width: 100%; flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.step-model-row { width: 100%; display: flex; align-items: center; gap: 6px; }
+.step-model-lbl { font-size: 11px; color: var(--text-secondary); white-space: nowrap; flex-shrink: 0; min-width: 44px; text-align: right; }
+.step-model-sel { flex: 1; min-width: 0; padding: 4px 8px !important; font-size: 11.5px !important; }
+@media (max-width: 820px) { .step-side { width: 100%; align-items: flex-start; } .step-model-lbl { text-align: left; } }
+.step-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.step-title { font-weight: 600; font-size: 13px; color: var(--text-primary); }
+.step-item.done .step-title { color: var(--text-success); }
+.step-item.warn .step-title { color: var(--text-warning); }
+.step-desc { font-size: 12px; color: var(--text-secondary); line-height: 1.45; }
+.step-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* KPI */
+.kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.kpi {
+  background: var(--bg-primary); border: 1px solid var(--border-secondary);
+  border-radius: 8px; padding: 10px 12px;
+}
+.kpi .val { font-size: 18px; font-weight: 700; letter-spacing: -0.3px; }
+.kpi .lbl { font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; }
+
+/* Lists & Selectable Guide Cards */
+.list-box { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; }
+.select-card {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
+  border-radius: 8px; border: 1px solid var(--border-primary); background: var(--bg-primary);
+  cursor: pointer; transition: all 0.15s;
+}
+.select-card.selected {
+  background: var(--bg-info); border-color: rgba(37, 99, 235, 0.45);
+}
+.select-card input[type="checkbox"] { margin-top: 3px; flex-shrink: 0; accent-color: var(--accent-primary); }
+
+.mono { font-family: var(--font-mono); font-size: 11.5px; word-break: break-all; }
+.muted { color: var(--text-secondary); font-size: 12px; }
+.muted-sm { color: var(--text-tertiary); font-size: 11px; }
+
+.issue-box {
+  background: var(--bg-danger); color: var(--text-danger);
+  border: 1px solid rgba(207, 34, 46, 0.3); border-radius: 8px;
+  padding: 10px; font-family: var(--font-mono); font-size: 11.5px;
+  max-height: 200px; overflow-y: auto; white-space: pre-wrap;
+}
+.preview-box {
+  background: var(--bg-primary); border: 1px solid var(--border-primary);
+  border-radius: 8px; padding: 10px; font-size: 12px;
+  max-height: 240px; overflow-y: auto; white-space: pre-wrap;
+}
+.notice {
+  background: var(--bg-warning); color: var(--text-warning);
+  border: 1px solid rgba(154, 103, 0, 0.25); border-radius: 8px;
+  padding: 9px 12px; font-size: 12px;
+}
+label.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-primary); cursor: pointer; user-select: none; }
+label.chk input { accent-color: var(--accent-primary); }
+
+/* 5-Color Flywheel Chunk Matrix (Phase 5.5) */
+.mx-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 12px; color: var(--text-secondary); }
+.mx-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.mx-dot.pending, .mx-cell.pending { background: #e5e7eb; border-color: #d1d5db; }
+.mx-dot.running, .mx-cell.running { background: #fbbf24; border-color: #f59e0b; }
+.mx-dot.done, .mx-cell.done { background: #34d399; border-color: #10b981; }
+.mx-dot.pilot, .mx-cell.pilot { background: #60a5fa; border-color: #3b82f6; }
+.mx-dot.abnormal, .mx-cell.abnormal { background: #f87171; border-color: #ef4444; }
+.mx-grid {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 10px 12px; border-radius: 8px;
+  background: var(--bg-primary); border: 1px solid var(--border-secondary);
+  max-height: 260px; overflow-y: auto;
+}
+.mx-split-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(430px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.mx-subcard {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px; border-radius: 8px;
+  border: 1px solid var(--border-secondary);
+  background: var(--bg-secondary);
+  min-width: 0;
+}
+.mx-subcard-title { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.mx-row { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; }
+.mx-row-idx { width: 26px; flex-shrink: 0; font-family: var(--font-mono); font-size: 11px; color: var(--text-tertiary); text-align: right; }
+.mx-groups { display: flex; flex-wrap: wrap; gap: 10px; }
+.mx-group { display: flex; gap: 4px; }
+.mx-cell {
+  width: 18px; height: 18px; border-radius: 4px; border: 1px solid transparent;
+  cursor: pointer; transition: transform 0.1s, box-shadow 0.1s; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  position: relative; font-size: 11px; font-weight: 800; line-height: 1;
+}
+.mx-cell:hover { transform: scale(1.16); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.35); }
+.mx-cell.running { animation: mx-pulse 1.1s infinite ease-in-out; }
+@keyframes mx-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+/* Stage 4 Proofread Overlay States */
+.mx-cell.pr-checking { animation: mx-pr-pulse 1.05s infinite ease-in-out; border-color: #6366f1; }
+@keyframes mx-pr-pulse {
+  0%, 100% { box-shadow: 0 0 0 1.5px rgba(99, 102, 241, 0.95), 0 0 7px rgba(99, 102, 241, 0.75); }
+  50% { box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.22), 0 0 2px rgba(99, 102, 241, 0.15); }
+}
+.mx-cell.pr-flagged { overflow: hidden; }
+.mx-cell.pr-flagged::after {
+  content: ""; position: absolute; top: 0; right: 0; width: 0; height: 0;
+  border-top: 8px solid #7c3aed; border-left: 8px solid transparent;
+}
+.mx-cell.pr-reviewing { animation: mx-pr-rev-pulse 1.05s infinite ease-in-out; border-color: #f59e0b; }
+@keyframes mx-pr-rev-pulse {
+  0%, 100% { box-shadow: 0 0 0 1.5px rgba(245, 158, 11, 0.95), 0 0 7px rgba(245, 158, 11, 0.75); }
+  50% { box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.22), 0 0 2px rgba(245, 158, 11, 0.15); }
+}
+.mx-cell.pr-passed::after { content: "✓"; color: #ffffff; text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25); }
+.mx-cell.pr-fixed { background: #10b981; border-color: #059669; }
+.mx-cell.pr-fixed::after { content: "✓"; color: #fde047; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); }
+.mx-cell.pr-failed { border: 2px solid #dc2626; box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.3); }
+.mx-cell.pr-failed::after { content: "!"; color: #fef2f2; font-size: 11px; text-shadow: 0 1px 1px rgba(0, 0, 0, 0.4); }
+.mx-dot.pr-checking { background: #34d399; box-shadow: 0 0 0 2px #6366f1; }
+.mx-dot.pr-flagged { background: #34d399; position: relative; overflow: hidden; }
+.mx-dot.pr-flagged::after {
+  content: ""; position: absolute; top: 0; right: 0; width: 0; height: 0;
+  border-top: 6px solid #7c3aed; border-left: 6px solid transparent;
+}
+.mx-dot.pr-reviewing { background: #34d399; box-shadow: 0 0 0 2px #f59e0b; }
+.mx-dot.pr-passed { background: #34d399; position: relative; }
+.mx-dot.pr-fixed { background: #059669; box-shadow: inset 0 0 0 2px #fde047; }
+.mx-pr-legend { display: none; align-items: center; gap: 10px; margin-left: 6px; padding-left: 10px; border-left: 1px solid var(--border-secondary); }
+.mx-pr-legend.show { display: inline-flex; }
+.mx-pr-diff-box {
+  padding: 8px 10px; border-radius: 6px; margin-bottom: 8px;
+  background: rgba(250, 204, 21, 0.10); border: 1px solid rgba(202, 138, 4, 0.35);
+  font-size: 12px; display: flex; flex-direction: column; gap: 6px;
+}
+.mx-pair {
+  padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border-secondary);
+  background: var(--bg-primary); display: flex; flex-direction: column; gap: 4px; font-size: 12px;
+}
+
+/* Centered Modal Overlay (Translate-Helper Style) */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 200;
+  background: rgba(15, 23, 42, 0.48); backdrop-filter: blur(2px);
+  display: none; align-items: center; justify-content: center; padding: 16px;
+}
+.modal-backdrop.open { display: flex; }
+.modal-dialog {
+  width: 100%; max-width: 600px; max-height: 88vh;
+  background: var(--bg-primary); border: 1px solid var(--border-primary);
+  border-radius: 12px; box-shadow: var(--modal-shadow);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.modal-dialog.wide { max-width: 720px; }
+.modal-header {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 16px; border-bottom: 1px solid var(--border-secondary);
+  background: var(--bg-primary); flex-shrink: 0;
+}
+.modal-title { font-weight: 700; font-size: 14px; text-align: center; flex: 1; }
+.modal-body {
+  padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+}
+.modal-footer {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  padding: 12px 16px; border-top: 1px solid var(--border-secondary);
+  background: var(--bg-secondary); flex-shrink: 0;
+}
+
+.toast {
+  position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+  padding: 8px 16px; border-radius: 999px; font-size: 12px; font-weight: 500;
+  background: #1f2328; color: #fff; opacity: 0; pointer-events: none;
+  transition: opacity 0.2s; z-index: 300; max-width: 90%; text-align: center;
+  box-shadow: 0 6px 20px rgba(0,0,0,0.22);
+}
+.toast.show { opacity: 0.96; }
+
+.help-tip {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  color: var(--text-secondary); background: var(--bg-tertiary, #e5e7eb);
+  border: 1px solid var(--border-primary); cursor: help; user-select: none; flex-shrink: 0;
+}
+.help-tip:hover { color: var(--text-primary); border-color: var(--accent, #2563eb); }
+.help-tip::after {
+  content: attr(data-tip); position: absolute; right: 0; bottom: calc(100% + 8px);
+  width: 280px; padding: 8px 10px; border-radius: 8px;
+  background: #1f2328; color: #fff; font-size: 11.5px; font-weight: 400; line-height: 1.5;
+  white-space: normal; text-align: left; box-shadow: 0 6px 20px rgba(0,0,0,0.28);
+  opacity: 0; pointer-events: none; transform: translateY(4px);
+  transition: opacity 0.16s, transform 0.16s; z-index: 400;
+}
+.help-tip:hover::after { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="topbar">
+    <div class="brand">
+      <span id="conn-dot" class="dot"></span>
+      <span>GameLoc 本地化工作台</span>
+      <span id="badge-engine" class="badge">未加载</span>
+      <span id="badge-state" class="badge">—</span>
+    </div>
+    <div class="row">
+      <button class="btn btn-sm" id="btn-open-import-modal">从翻译助手导入</button>
+      <button class="btn btn-sm" id="btn-refresh">刷新</button>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="workbench">工作台</button>
+    <button class="tab" data-tab="docs">文档与路线</button>
+    <button class="tab" data-tab="translate">自动翻译</button>
+    <button class="tab" data-tab="guides">规范与词库</button>
+    <button class="tab" data-tab="api">API 与工具</button>
+  </div>
+
+  <div class="content">
+    <!-- ==================== TAB 1: WORKBENCH ==================== -->
+    <div id="pane-workbench" class="pane active">
+      <div class="card">
+        <div class="card-head">
+          <div class="section-title"><span class="bar-blue"></span>游戏目录与工作区</div>
+          <select id="recent-select" style="width:auto;max-width:210px;">
+            <option value="">最近工作区...</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>游戏根目录（严格只读，绝不直接改写）</label>
+          <div class="row-nowrap">
+            <input id="inp-game-dir" class="mono-in" type="text" placeholder="粘贴本地路径，或点击右侧选择文件夹..." />
+            <button class="btn" id="btn-pick-game">选择文件夹</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>本地化工作区目录（存放 01~06 阶段产物）</label>
+          <div class="row-nowrap">
+            <input id="inp-workspace" class="mono-in" type="text" placeholder="例如：D:\Workspace\my_game_loc" />
+            <button class="btn" id="btn-pick-ws">选择文件夹</button>
+          </div>
+        </div>
+        <div class="row">
+          <label class="chk"><input type="checkbox" id="chk-merge-h" /> BGI 内联 H 子脚本</label>
+          <label class="chk"><input type="checkbox" id="chk-clean-ruby" /> 清理注音标签</label>
+        </div>
+        <div class="row">
+          <button class="btn" id="btn-detect">探测引擎</button>
+          <button class="btn btn-primary" id="btn-extract">一键提取</button>
+          <button class="btn" id="btn-load-ws">载入已有工作区</button>
+        </div>
+        <div id="detect-box" class="muted mono"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="section-title"><span class="bar-green"></span>校验、回封与目录快捷入口</div>
+          <span id="ws-adapter-hint" class="muted-sm"></span>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi"><div class="val" id="kpi-docs">0 / 0</div><div class="lbl">已译文档</div></div>
+          <div class="kpi"><div class="val" id="kpi-units">0 / 0</div><div class="lbl">已译条目</div></div>
+          <div class="kpi"><div class="val" id="kpi-patches">0</div><div class="lbl">补丁产出</div></div>
+        </div>
+        <div class="row">
+          <button class="btn" id="btn-validate">校验熔断检查</button>
+          <button class="btn btn-success" id="btn-inject">回封生成补丁</button>
+          <button class="btn btn-sm" id="btn-open-to-tr">打开待译</button>
+          <button class="btn btn-sm" id="btn-open-tr">打开译文</button>
+          <button class="btn btn-sm" id="btn-open-patch">打开补丁</button>
+          <button class="btn btn-primary" id="btn-inject-minimal" style="margin-left:auto;" title="仅校验并回封 04_translated 中已翻译的文档，忽略未译文档，适合实机最小补丁验收">生成最小补丁</button>
+        </div>
+        <div id="inject-progress-text" class="muted mono"></div>
+        <div id="validate-issues" class="issue-box" style="display:none;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="section-title"><span class="bar-blue"></span>安全部署 &amp; 06_game_backup 回滚</div>
+          <span id="backup-count" class="badge">0 个备份</span>
+        </div>
+        <div class="row">
+          <button class="btn" id="btn-deploy-dry">预演部署</button>
+          <button class="btn btn-primary" id="btn-deploy">备份并部署</button>
+          <button class="btn btn-danger-outline" id="btn-rollback">一键回滚</button>
+        </div>
+        <div id="deploy-log" class="muted mono"></div>
+      </div>
+
+      <div class="card" id="card-rpg-font" style="display:none;">
+        <div class="card-head">
+          <div class="section-title"><span class="bar-green"></span>RPG 字体注入（仅 RPG 引擎生效）</div>
+          <span id="rpg-font-badge" class="badge info">默认：思源黑体</span>
+        </div>
+        <div class="row" style="flex-wrap:wrap;gap:10px;align-items:center;">
+          <label class="chk" style="margin:0;">
+            <input type="checkbox" id="chk-rpg-font-enable" checked />
+            <span>回封时注入中文字体</span>
+          </label>
+          <select id="sel-rpg-font" style="min-width:260px;">
+            <option value="source_han_sans" selected>思源黑体（默认 · Noto Sans SC / 思源黑体 CN）</option>
+            <option value="ms_yahei">微软雅黑（Microsoft YaHei）</option>
+            <option value="simhei">黑体（SimHei）</option>
+            <option value="source_han_serif">思源宋体（Noto Serif SC / 思源宋体 CN）</option>
+            <option value="kaiti">楷体（KaiTi）</option>
+            <option value="custom">自定义字体名...</option>
+          </select>
+          <input type="text" id="inp-rpg-font-custom" placeholder="输入本机已安装字体名（如 霞鹜文楷）" style="display:none;min-width:220px;" />
+          <button class="btn btn-primary btn-sm" id="btn-inject-font">单独注入字体补丁</button>
+        </div>
+        <div id="rpg-font-log" class="muted mono">勾选后回封会自动写入 05_patch_output；也可直接点「单独注入字体补丁」后「备份并部署」快速切换字体。</div>
+      </div>
+    </div>
+
+    <!-- ==================== TAB 2: DOCUMENTS & ROUTE SELECTION ==================== -->
+    <div id="pane-docs" class="pane">
+      <div class="card">
+        <div class="card-head">
+          <div class="section-title"><span class="bar-blue"></span>文档与路线勾选（决定自动翻译与校对范围）</div>
+          <span id="docs-summary" class="muted-sm"></span>
+        </div>
+        <div class="row">
+          <button class="btn btn-sm" id="btn-sel-all">全选</button>
+          <button class="btn btn-sm" id="btn-sel-none">清空</button>
+          <button class="btn btn-sm" id="btn-sel-db">仅选 database</button>
+          <button class="btn btn-sm" id="btn-sel-scripts">仅选 scripts</button>
+          <span id="sel-count-badge" class="badge info">已选 0</span>
+        </div>
+        <div id="doc-list" class="list-box" style="max-height:480px;">
+          <div class="muted">暂无已加载工作区，请先在「工作台」提取或载入工作区。</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== TAB 3: AUTO TRANSLATE (MODE B) ==================== -->
+    <div id="pane-translate" class="pane">
+      <div class="card">
+        <div class="card-head">
+          <div class="section-title"><span class="bar-blue"></span>开局规则配置</div>
+          <div class="row">
+            <span id="guide-extract-status" class="extract-pill" style="display:none;"><span class="p-dot"></span><span id="guide-extract-status-text"></span></span>
+            <span id="selected-scope-badge" class="badge info">全量文档</span>
+            <button class="btn btn-sm" id="btn-auto-extract-guide" title="仅提炼并保存为当前作品规范，绝不覆盖全局规范">领航提炼作品规范</button>
+          </div>
+        </div>
+        <div class="field">
+          <div class="card-head">
+            <label>全局翻译规范（勾选可多选组合，领航提炼不会覆盖）</label>
+            <span id="global-sel-count" class="muted-sm">已选 0 项</span>
+          </div>
+          <div id="global-guides-pick" class="list-box" style="max-height:170px;"></div>
+        </div>
+        <div class="field">
+          <label>作品档案规范（当前游戏专属人设 / 称谓矩阵 / 译名）</label>
+          <select id="sel-work-guide"></select>
+        </div>
+        <div class="field">
+          <label>补充规范（可选）</label>
+          <textarea id="inp-supp-guide" style="min-height:56px;" placeholder="可选：输入本次临时补充要求（如特殊口癖、禁词或某路线语气基调）..."></textarea>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="section-title"><span class="bar-green"></span>分步模型与并发执行策略</div>
+          <span id="pipe-phase-badge" class="badge">空闲</span>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label title="大剧情池 + 小碎片池并发配额（总并发 ≤ 10），任一池清空后自动支援另一池的未开始纪元">主力双池并发（大剧情池 + 小碎片池，自动支援）</label>
+            <div class="seg-group" id="seg-concurrency">
+              <button type="button" class="seg-btn active" data-val="1" title="大池 1 路 + 小池 1 路（共 2 路），适合稳妥首跑">1+1 路</button>
+              <button type="button" class="seg-btn" data-val="2" title="大池 2 路 + 小池 1 路（共 3 路）">2+1 路</button>
+              <button type="button" class="seg-btn" data-val="4" title="大池 4 路 + 小池 2 路（共 6 路），均衡高速">4+2 路</button>
+              <button type="button" class="seg-btn" data-val="8" title="大池 8 路 + 小池 2 路（共 10 路封顶），高吞吐">8+2 路</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>目标语言</label>
+            <input id="inp-target-lang" type="text" value="简体中文" />
+          </div>
+        </div>
+        <div class="row">
+          <label class="chk" title="默认不勾选防呆：先由领航试翻出标杆暂停等你验收，防止首轮误跑消耗大量 token">
+            <input type="checkbox" id="chk-direct-through" /> 直通模式（跳过领航试翻人工确认）
+          </label>
+          <label class="chk">
+            <input type="checkbox" id="chk-proofread" checked /> 译后双模型校对（挑刺 → 终审带上下文复核写入）
+          </label>
+          <label class="chk">
+            <input type="checkbox" id="chk-auto-inject" checked /> 校验 0 错误自动回封
+          </label>
+        </div>
+        <!-- Linear 5-Step Workflow Stepper with Per-Step Model Selectors -->
+        <div class="stepper" id="mode-b-stepper">
+          <!-- Step 1: Work Style Guide -->
+          <div class="step-item" id="step-1">
+            <div class="step-rail"><div class="step-node" id="step-1-node">1</div><div class="step-line"></div></div>
+            <div class="step-body">
+              <div class="step-main">
+                <div class="step-title">1 · 开局规范与作品档案</div>
+                <div class="step-desc" id="step-1-desc">在上方选择全局规范与作品档案；若尚未提炼作品人设与称谓矩阵，可先由领航模型抽样提炼。</div>
+                <div class="step-actions">
+                  <button type="button" class="btn btn-sm" id="btn-step1-extract">领航提炼作品规范</button>
+                </div>
+              </div>
+              <div class="step-side">
+                <span class="badge" id="step-1-badge">待配置</span>
+                <div class="step-model-row">
+                  <span class="step-model-lbl">领航</span>
+                  <select id="sel-lead-api" class="step-model-sel" title="用于提炼作品规范，并作为核心数据库失败兜底与默认定调模型"></select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 2: Core Database Lock-in -->
+          <div class="step-item" id="step-2">
+            <div class="step-rail"><div class="step-node" id="step-2-node">2</div><div class="step-line"></div></div>
+            <div class="step-body">
+              <div class="step-main">
+                <div class="step-title">2 · 核心数据库锁词</div>
+                <div class="step-desc" id="step-2-desc">按 4 波次依赖顺序锁死核心数据库词名与术语表，可选高性价比主力模型提速（异常自动由领航兜底）。</div>
+                <div class="step-actions">
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-run-mode-b">开始核心数据库锁词</button>
+                  <button type="button" class="btn btn-sm btn-danger-outline" id="btn-step2-reset-db" style="display:none;">回退重做本步</button>
+                </div>
+              </div>
+              <div class="step-side">
+                <span class="badge" id="step-2-badge">待执行</span>
+                <div class="step-model-row">
+                  <span class="step-model-lbl">数据库</span>
+                  <select id="sel-db-api" class="step-model-sel" title="核心数据库词名与描述模型（可选全部主力/节点，如 v4 Flash low）"></select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 3: Pilot Exemplar -->
+          <div class="step-item" id="step-3">
+            <div class="step-rail"><div class="step-node" id="step-3-node">3</div><div class="step-line"></div></div>
+            <div class="step-body">
+              <div class="step-main">
+                <div class="step-title">3 · 领航试翻标杆（文风定调）</div>
+                <div class="step-desc" id="step-3-desc">抽取高对白密度主役片段由标杆模型试翻定调，验收批准后钉死为全量批翻的 Layer 0 标杆范例。</div>
+                <div class="step-actions">
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-step3-pilot" style="display:none;">开始试翻标杆</button>
+                  <button type="button" class="btn btn-success btn-sm" id="btn-approve-pilot" style="display:none;">批准标杆并进入 Step 4</button>
+                  <button type="button" class="btn btn-sm" id="btn-step2-edit-pilot" style="display:none;">微调标杆</button>
+                  <button type="button" class="btn btn-sm btn-danger-outline" id="btn-step2-reset-pilot" style="display:none;">重抽标杆</button>
+                </div>
+              </div>
+              <div class="step-side">
+                <span class="badge" id="step-3-badge">待执行</span>
+                <div class="step-model-row">
+                  <span class="step-model-lbl">标杆</span>
+                  <select id="sel-pilot-api" class="step-model-sel" title="标杆定调模型（推荐旗舰领航如 DS v4 Pro low）"></select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 4: Main Full Batch Translation -->
+          <div class="step-item locked" id="step-4">
+            <div class="step-rail"><div class="step-node" id="step-4-node">4</div><div class="step-line"></div></div>
+            <div class="step-body">
+              <div class="step-main">
+                <div class="step-title">4 · 主力全量批翻（双池动态飞轮）</div>
+                <div class="step-desc" id="step-4-desc">标杆批准后启动主力模型双池并发批翻；中断或暂停后可直接从断点无损续翻。</div>
+                <div class="step-actions">
+                  <button type="button" class="btn btn-success btn-sm" id="btn-step3-run" disabled>开始全量翻译</button>
+                  <button type="button" class="btn btn-danger-outline btn-sm" id="btn-pause-mode-b" style="display:none;">平滑暂停</button>
+                  <button type="button" class="btn btn-sm btn-danger-outline" id="btn-step3-reset-scripts" style="display:none;">清空剧情重翻</button>
+                </div>
+              </div>
+              <div class="step-side">
+                <span class="badge" id="step-4-badge">未解锁</span>
+                <div class="step-model-row">
+                  <span class="step-model-lbl">剧情</span>
+                  <select id="sel-main-api" class="step-model-sel" title="全量剧情批翻模型（可选全部主力/节点，如 v4 Flash low）"></select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 5: Dual-Model Proofread & Inject -->
+          <div class="step-item locked" id="step-5">
+            <div class="step-rail"><div class="step-node" id="step-5-node">5</div><div class="step-line"></div></div>
+            <div class="step-body">
+              <div class="step-main">
+                <div class="step-title">5 · 译后双模型校对与回封</div>
+                <div class="step-desc" id="step-5-desc">全量翻译完成后执行异构挑刺 → 带上下文终审裁决（自动过硬校验闸门），校验 0 错误后生成补丁。</div>
+                <div class="step-actions">
+                  <button type="button" class="btn btn-sm" id="btn-run-proofread" disabled>单独执行译后校对</button>
+                  <button type="button" class="btn btn-sm btn-danger-outline" id="btn-open-reset">重置进度...</button>
+                </div>
+              </div>
+              <div class="step-side">
+                <span class="badge" id="step-5-badge">未解锁</span>
+                <div class="step-model-row">
+                  <span class="step-model-lbl">挑刺</span>
+                  <select id="sel-critique-api" class="step-model-sel" title="Stage 4-1 硬伤挑刺模型（可选全部主力/节点，如 Kimi k3.2 Flash low）"></select>
+                </div>
+                <div class="step-model-row">
+                  <span class="step-model-lbl">终审</span>
+                  <select id="sel-review-api" class="step-model-sel" title="Stage 4-2 终审裁决模型（可选全部主力/节点，如 v4 Flash medium）"></select>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="pipe-progress-wrap" class="prog-wrap" style="display:none;">
+          <div class="prog-meta">
+            <span id="pipe-progress-label">准备中...</span>
+            <span id="pipe-progress-pct" class="mono">0%</span>
+          </div>
+          <div class="prog-track"><div id="pipe-progress-fill" class="prog-fill"></div></div>
+        </div>
+        <div id="pipeline-status-box" class="muted mono"></div>
+        <div id="pilot-preview-wrap" style="display:none;flex-direction:column;gap:6px;">
+          <div class="card-head" style="margin-bottom:0;">
+            <div class="muted"><strong>领航试翻标杆预览</strong>（确认文风、称谓与标点无误后点击上方绿色按钮继续）：</div>
+            <div class="row">
+              <button type="button" class="btn btn-sm" id="btn-copy-pilot-preview">复制标杆</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-edit-pilot-top">微调标杆</button>
+            </div>
+          </div>
+          <div id="pilot-preview-box" class="preview-box mono"></div>
+        </div>
+        <div id="proofread-box" class="preview-box mono" style="display:none;"></div>
+      </div>
+
+      <!-- Phase 5.5A: Unified Database Matrix (Lead Core Lock-in & Bulk DB Descriptions) -->
+      <div class="card" id="matrix-db-card">
+        <div class="card-head">
+          <div class="row">
+            <div class="section-title"><span class="bar-blue"></span>核心数据库切片矩阵（领航锁词 / 描述）</div>
+            <span id="mx-db-total-badge" class="badge">0 块</span>
+          </div>
+          <div class="row">
+            <span id="mx-db-pct-text" class="muted mono">0% (0/0)</span>
+            <button type="button" class="btn btn-sm" id="btn-mx-db-only-abn">仅看异常 (0)</button>
+            <button type="button" class="btn btn-sm" id="btn-mx-refresh">刷新</button>
+          </div>
+        </div>
+        <div class="mx-legend">
+          <span><i class="mx-dot pending"></i>待翻 <strong id="mx-db-pending">0</strong></span>
+          <span><i class="mx-dot running"></i>翻译中 <strong id="mx-db-running">0</strong></span>
+          <span><i class="mx-dot done"></i>已完成 <strong id="mx-db-done">0</strong></span>
+          <span><i class="mx-dot abnormal"></i>异常 <strong id="mx-db-abnormal">0</strong></span>
+          <span class="mx-pr-legend" id="mx-db-pr-legend">
+            <span><i class="mx-dot pr-checking"></i>校对中 <strong id="mx-db-pr-checking">0</strong></span>
+            <span><i class="mx-dot pr-flagged"></i>待复核 <strong id="mx-db-pr-flagged">0</strong></span>
+            <span><i class="mx-dot pr-reviewing"></i>复核中 <strong id="mx-db-pr-reviewing">0</strong></span>
+            <span><i class="mx-dot pr-passed"></i>过审 <strong id="mx-db-pr-passed">0</strong></span>
+            <span><i class="mx-dot pr-fixed"></i>已修正 <strong id="mx-db-pr-fixed">0</strong></span>
+          </span>
+          <span class="muted-sm">（悬停方格查看所属表名，点击查看或单块重翻）</span>
+        </div>
+        <div id="mx-db-grid" class="mx-grid">
+          <div class="muted" style="text-align:center;padding:10px 0;">尚无数据库切片记录。</div>
+        </div>
+      </div>
+
+      <!-- Phase 5.7A: Large Story Pool Chunk Matrix (Responsive Split: Primary Long Script + Flattened Large Maps) -->
+      <div class="card" id="matrix-script-card">
+        <div class="card-head">
+          <div class="row">
+            <div class="section-title"><span class="bar-green"></span>长剧情主池切片矩阵（大地图 / 长公共事件）</div>
+            <span id="mx-total-badge" class="badge">0 块</span>
+            <span id="mx-pilot-badge" class="badge info" style="display:none;">标杆 -</span>
+            <button type="button" class="btn btn-sm" id="btn-edit-pilot" style="display:none;">预览 / 微调标杆</button>
+          </div>
+          <div class="row" id="mx-single-controls">
+            <select id="mx-doc-select" style="width:auto;min-width:160px;max-width:240px;"></select>
+            <label class="chk"><input type="checkbox" id="mx-show-all" /> 显示全部</label>
+          </div>
+        </div>
+
+        <!-- Single-panel fallback (ADV / single long doc) -->
+        <div id="mx-single-wrap">
+          <div class="card-head" style="margin-bottom:6px;">
+            <div class="mx-legend">
+              <span><i class="mx-dot pending"></i>待翻 <strong id="mx-cnt-pending">0</strong></span>
+              <span><i class="mx-dot running"></i>翻译中 <strong id="mx-cnt-running">0</strong></span>
+              <span><i class="mx-dot done"></i>已完成 <strong id="mx-cnt-done">0</strong></span>
+              <span><i class="mx-dot pilot"></i>标杆 <strong id="mx-cnt-pilot">0</strong></span>
+              <span><i class="mx-dot abnormal"></i>异常 <strong id="mx-cnt-abnormal">0</strong></span>
+              <span class="mx-pr-legend" id="mx-large-pr-legend">
+                <span><i class="mx-dot pr-checking"></i>校对中 <strong id="mx-large-pr-checking">0</strong></span>
+                <span><i class="mx-dot pr-flagged"></i>待复核 <strong id="mx-large-pr-flagged">0</strong></span>
+                <span><i class="mx-dot pr-reviewing"></i>复核中 <strong id="mx-large-pr-reviewing">0</strong></span>
+                <span><i class="mx-dot pr-passed"></i>过审 <strong id="mx-large-pr-passed">0</strong></span>
+                <span><i class="mx-dot pr-fixed"></i>已修正 <strong id="mx-large-pr-fixed">0</strong></span>
+              </span>
+            </div>
+            <div class="row">
+              <span id="mx-pct-text" class="muted mono">0% (0/0)</span>
+              <button type="button" class="btn btn-sm" id="btn-mx-only-abn">仅看异常 (0)</button>
+            </div>
+          </div>
+          <div id="mx-grid" class="mx-grid">
+            <div class="muted" style="text-align:center;padding:12px 0;">领航定调批准后启动主力剧情翻译，此处将独立呈现长剧情主池切片矩阵。</div>
+          </div>
+        </div>
+
+        <!-- Split-panel view (Left: CommonEvents / Primary Long Script; Right: All Large Maps Flattened) -->
+        <div id="mx-split-wrap" class="mx-split-grid" style="display:none;">
+          <div class="mx-subcard">
+            <div class="card-head">
+              <div class="row">
+                <span class="mx-subcard-title" id="mx-primary-title">公共事件（主剧情长轴）</span>
+                <span id="mx-primary-badge" class="badge">0 块</span>
+              </div>
+              <div class="row">
+                <span id="mx-primary-pct" class="muted mono">0% (0/0)</span>
+                <button type="button" class="btn btn-sm" id="btn-mx-primary-only-abn">仅看异常 (0)</button>
+              </div>
+            </div>
+            <div class="mx-legend">
+              <span><i class="mx-dot pending"></i>待翻 <strong id="mx-primary-pending">0</strong></span>
+              <span><i class="mx-dot running"></i>翻译中 <strong id="mx-primary-running">0</strong></span>
+              <span><i class="mx-dot done"></i>已完成 <strong id="mx-primary-done">0</strong></span>
+              <span><i class="mx-dot abnormal"></i>异常 <strong id="mx-primary-abnormal">0</strong></span>
+              <span class="mx-pr-legend" id="mx-primary-pr-legend">
+                <span><i class="mx-dot pr-checking"></i>校对中 <strong id="mx-primary-pr-checking">0</strong></span>
+                <span><i class="mx-dot pr-flagged"></i>待复核 <strong id="mx-primary-pr-flagged">0</strong></span>
+                <span><i class="mx-dot pr-reviewing"></i>复核中 <strong id="mx-primary-pr-reviewing">0</strong></span>
+                <span><i class="mx-dot pr-passed"></i>过审 <strong id="mx-primary-pr-passed">0</strong></span>
+                <span><i class="mx-dot pr-fixed"></i>已修正 <strong id="mx-primary-pr-fixed">0</strong></span>
+              </span>
+            </div>
+            <div id="mx-primary-grid" class="mx-grid"></div>
+          </div>
+
+          <div class="mx-subcard">
+            <div class="card-head">
+              <div class="row">
+                <span class="mx-subcard-title">大地图与其余长剧情（平铺）</span>
+                <span id="mx-maps-badge" class="badge">0 块</span>
+              </div>
+              <div class="row">
+                <select id="mx-maps-doc-select" style="width:auto;min-width:130px;max-width:210px;"></select>
+                <span id="mx-maps-pct" class="muted mono">0% (0/0)</span>
+                <button type="button" class="btn btn-sm" id="btn-mx-maps-only-abn">仅看异常 (0)</button>
+              </div>
+            </div>
+            <div class="mx-legend">
+              <span><i class="mx-dot pending"></i>待翻 <strong id="mx-maps-pending">0</strong></span>
+              <span><i class="mx-dot running"></i>翻译中 <strong id="mx-maps-running">0</strong></span>
+              <span><i class="mx-dot done"></i>已完成 <strong id="mx-maps-done">0</strong></span>
+              <span><i class="mx-dot abnormal"></i>异常 <strong id="mx-maps-abnormal">0</strong></span>
+              <span class="mx-pr-legend" id="mx-maps-pr-legend">
+                <span><i class="mx-dot pr-checking"></i>校对中 <strong id="mx-maps-pr-checking">0</strong></span>
+                <span><i class="mx-dot pr-flagged"></i>待复核 <strong id="mx-maps-pr-flagged">0</strong></span>
+                <span><i class="mx-dot pr-reviewing"></i>复核中 <strong id="mx-maps-pr-reviewing">0</strong></span>
+                <span><i class="mx-dot pr-passed"></i>过审 <strong id="mx-maps-pr-passed">0</strong></span>
+                <span><i class="mx-dot pr-fixed"></i>已修正 <strong id="mx-maps-pr-fixed">0</strong></span>
+              </span>
+            </div>
+            <div id="mx-maps-grid" class="mx-grid"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Phase 5.7B: Small Fragment Pool Chunk Matrix (Tiny Maps / Short Events) -->
+      <div class="card" id="matrix-small-card">
+        <div class="card-head">
+          <div class="row">
+            <div class="section-title"><span class="bar-blue"></span>小地图 / 短事件碎片池矩阵（扫空后自动支援主池）</div>
+            <span id="mx-small-total-badge" class="badge">0 块</span>
+          </div>
+          <div class="row">
+            <span id="mx-small-pct-text" class="muted mono">0% (0/0)</span>
+            <button type="button" class="btn btn-sm" id="btn-mx-small-only-abn">仅看异常 (0)</button>
+          </div>
+        </div>
+        <div class="mx-legend">
+          <span><i class="mx-dot pending"></i>待翻 <strong id="mx-small-pending">0</strong></span>
+          <span><i class="mx-dot running"></i>翻译中 <strong id="mx-small-running">0</strong></span>
+          <span><i class="mx-dot done"></i>已完成 <strong id="mx-small-done">0</strong></span>
+          <span><i class="mx-dot abnormal"></i>异常 <strong id="mx-small-abnormal">0</strong></span>
+          <span class="mx-pr-legend" id="mx-small-pr-legend">
+            <span><i class="mx-dot pr-checking"></i>校对中 <strong id="mx-small-pr-checking">0</strong></span>
+            <span><i class="mx-dot pr-flagged"></i>待复核 <strong id="mx-small-pr-flagged">0</strong></span>
+            <span><i class="mx-dot pr-reviewing"></i>复核中 <strong id="mx-small-pr-reviewing">0</strong></span>
+            <span><i class="mx-dot pr-passed"></i>过审 <strong id="mx-small-pr-passed">0</strong></span>
+            <span><i class="mx-dot pr-fixed"></i>已修正 <strong id="mx-small-pr-fixed">0</strong></span>
+          </span>
+          <span class="muted-sm">（&lt;1000 字小地图与短公共事件独立分池，不淹没主线剧情）</span>
+        </div>
+        <div id="mx-small-grid" class="mx-grid">
+          <div class="muted" style="text-align:center;padding:10px 0;">尚无小碎片切片记录。</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== TAB 4: GUIDES & GLOSSARY (2-Column Translate-Helper Style) ==================== -->
+    <div id="pane-guides" class="pane">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="section-title"><span class="bar-blue"></span>全局翻译规范库</div>
+              <div class="muted-sm" style="margin-left:11px;">跨作品复用 · 通用译风与基础纪律</div>
+            </div>
+            <button class="btn btn-primary btn-sm" id="btn-add-global-guide">+ 新增</button>
+          </div>
+          <div id="global-guides-cards" class="list-box" style="max-height:520px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="section-title"><span class="bar-green"></span>作品档案规范库</div>
+              <div class="muted-sm" style="margin-left:11px;">按作品隔离 · 角色口吻、称谓矩阵与专属术语</div>
+            </div>
+            <button class="btn btn-primary btn-sm" id="btn-add-work-guide">+ 新增</button>
+          </div>
+          <div id="work-guides-cards" class="list-box" style="max-height:520px;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== TAB 5: API & TOOLS ==================== -->
+    <div id="pane-api" class="pane">
+      <div class="card">
+        <div class="card-head">
+          <div class="section-title"><span class="bar-blue"></span>外部 OpenAI 兼容 API（仅本地私有，默认超时 120s）</div>
+          <div class="row">
+            <button class="btn btn-sm" id="btn-open-import-modal-2">从翻译助手导入</button>
+            <button class="btn btn-primary btn-sm" id="btn-new-api">+ 新增</button>
+          </div>
+        </div>
+        <div id="api-list" class="list-box" style="max-height:420px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="section-title"><span class="bar-green"></span>已注册引擎适配器与 bin/ 外置工具</div>
+          <button class="btn btn-sm" id="btn-toggle-tools">收起</button>
+        </div>
+        <div id="tools-list" class="list-box" style="max-height:260px;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL 1: API NODE EDITOR ==================== -->
+<div id="modal-api" class="modal-backdrop">
+  <div class="modal-dialog">
+    <div class="modal-header">
+      <button class="btn btn-sm" data-close="modal-api">← 返回列表</button>
+      <div class="modal-title" id="modal-api-title">新增 API 节点</div>
+      <div style="width:76px;"></div>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label>节点 ID（留空自动生成）</label>
+        <input id="ed-api-id" class="mono-in" type="text" placeholder="留空自动生成" />
+      </div>
+      <div class="field">
+        <label>显示名称</label>
+        <input id="ed-api-name" type="text" placeholder="例如：OpenRouter-gemini4 领航 / DeepSeek 主力" />
+      </div>
+      <div class="field">
+        <label>Base URL（OpenAI 兼容）</label>
+        <input id="ed-api-base" class="mono-in" type="text" placeholder="https://api.openai.com/v1" />
+      </div>
+      <div class="field">
+        <label>模型名称（model）</label>
+        <input id="ed-api-model" class="mono-in" type="text" placeholder="google/gemini-2.5-pro / deepseek-chat" />
+      </div>
+      <div class="field">
+        <label>API Key（仅存本地，编辑时留空保持不变）</label>
+        <div class="row-nowrap">
+          <input id="ed-api-key" class="mono-in" type="password" placeholder="sk-..." />
+          <button class="btn btn-sm" type="button" id="btn-toggle-key">显示</button>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label>超时（秒，默认 120）</label>
+          <input id="ed-api-timeout" type="number" value="120" min="15" max="600" />
+        </div>
+        <div class="field">
+          <label>温度（temperature）</label>
+          <input id="ed-api-temp" type="number" value="0.2" min="0" max="2" step="0.1" />
+        </div>
+      </div>
+      <div class="field">
+        <label>思维强度（reasoning_effort，可选 — DeepSeek/思考模型调低可显著提速）</label>
+        <select id="ed-api-effort">
+          <option value="">默认（服务端决定）</option>
+          <option value="none">关闭思维 (none · 极速推荐)</option>
+          <option value="low">低 (low · 轻度思考，兼顾速度与质量)</option>
+          <option value="medium">中 (medium)</option>
+          <option value="high">高 (high · 领航深度推理)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>用途标签（可多选）</label>
+        <div class="row">
+          <label class="chk"><input type="checkbox" id="ed-role-lead" /> 领航打样 / 兜底 / 审校</label>
+          <label class="chk"><input type="checkbox" id="ed-role-main" checked /> 主力翻译</label>
+        </div>
+        <div class="row" style="margin-top:4px;">
+          <label class="chk"><input type="checkbox" id="ed-def-lead" /> 设为默认领航节点</label>
+          <label class="chk"><input type="checkbox" id="ed-def-main" /> 设为默认主力节点</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" id="btn-modal-test-api">测试连通 (15s)</button>
+      <button class="btn btn-primary" id="btn-save-api-profile">保存节点</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL 2: STYLE GUIDE & GLOSSARY EDITOR ==================== -->
+<div id="modal-guide" class="modal-backdrop">
+  <div class="modal-dialog wide">
+    <div class="modal-header">
+      <button class="btn btn-sm" data-close="modal-guide">← 返回列表</button>
+      <div class="modal-title" id="modal-guide-title">编辑翻译规范</div>
+      <span id="ed-guide-chars" class="badge">0 字</span>
+    </div>
+    <div class="modal-body">
+      <div class="subtab-bar">
+        <div class="subtab-group">
+          <button type="button" class="subtab active" id="gm-tab-text">规范正文</button>
+          <button type="button" class="subtab" id="gm-tab-glossary">通用词库 (0)</button>
+          <button type="button" class="subtab" id="gm-tab-wsdb" style="display:none;">工作区数据库词表</button>
+        </div>
+        <div class="row">
+          <button type="button" class="btn btn-sm" id="btn-export-wsdb" style="display:none;">导出词表</button>
+          <button type="button" class="btn btn-sm" id="btn-view-raw-archive" style="display:none;">查看领航原始返回</button>
+          <button type="button" class="btn btn-sm btn-danger-outline" id="btn-clear-glossary" style="display:none;">清空词库</button>
+        </div>
+      </div>
+
+      <!-- Sub-pane 1: Markdown Style Guide Text -->
+      <div id="gm-pane-text" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="grid-2">
+          <div class="field">
+            <label>规范名称</label>
+            <input id="ed-guide-name" type="text" placeholder="例如：《巧克甜恋2》翻译规范" />
+          </div>
+          <div class="field">
+            <label>归属分类</label>
+            <select id="ed-guide-scope">
+              <option value="global">全局翻译规范 (global)</option>
+              <option value="work">作品档案规范 (work)</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label>简介摘要（可选，留空自动提取首行）</label>
+          <input id="ed-guide-summary" type="text" placeholder="一句话说明适用作品或核心译风..." />
+        </div>
+        <div class="field">
+          <label>规范正文（Markdown）</label>
+          <textarea id="ed-guide-content" style="min-height:240px;" placeholder="输入完整翻译规范、角色口吻、称谓矩阵或术语约定..."></textarea>
+        </div>
+      </div>
+
+      <!-- Sub-pane 2: Guide's Own Glossary (Global / Work Manual) -->
+      <div id="gm-pane-glossary" style="display:none;flex-direction:column;gap:10px;">
+        <div class="g-toolbar">
+          <input id="gl-search" type="text" placeholder="搜索原文 / 译文 / 备注..." style="flex:1;min-width:160px;" />
+          <select id="gl-page-size" style="width:auto;">
+            <option value="50" selected>50 条/页</option>
+            <option value="100">100 条/页</option>
+            <option value="200">200 条/页</option>
+          </select>
+        </div>
+        <div class="row-nowrap">
+          <input id="gl-add-src" type="text" placeholder="原文 (src)" style="flex:1;" />
+          <input id="gl-add-dst" type="text" placeholder="译文 (dst)" style="flex:1;" />
+          <input id="gl-add-info" type="text" placeholder="备注 (可选)" style="flex:1;" />
+          <button type="button" class="btn btn-sm" id="btn-gl-add">+ 添加</button>
+        </div>
+        <div class="pager">
+          <span id="gl-pager-info">共 0 条</span>
+          <div class="row">
+            <button type="button" class="btn btn-sm" id="btn-gl-prev">上一页</button>
+            <span id="gl-page-num" class="mono">1 / 1</span>
+            <button type="button" class="btn btn-sm" id="btn-gl-next">下一页</button>
+          </div>
+        </div>
+        <div id="gl-list" class="g-list"></div>
+        <div class="field" style="margin-top:2px;">
+          <label>批量导入词库（LinguaGacha JSON / 简写字典 / GalTransl TSV，同原文自动覆盖）</label>
+          <textarea id="gl-batch-text" style="min-height:70px;" placeholder='例如：先輩&#9;学长&#9;校园通用称谓  或  [{"src":"学園","dst":"学园","info":"通用"}]'></textarea>
+          <div class="row" style="justify-content:space-between;margin-top:4px;">
+            <select id="gl-batch-fmt" style="width:auto;">
+              <option value="auto">自动识别</option>
+              <option value="json">JSON (LinguaGacha / 字典)</option>
+              <option value="tsv">TSV / 文本行</option>
+            </select>
+            <button type="button" class="btn btn-sm" id="btn-gl-batch-import">导入合并</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sub-pane 3: RPG Workspace Database Glossary (02_extracted/glossary.json) -->
+      <div id="gm-pane-wsdb" style="display:none;flex-direction:column;gap:10px;">
+        <div class="g-toolbar">
+          <input id="wsdb-search" type="text" placeholder="搜索数据库原文 / 译文 / 上下文..." style="flex:1;min-width:150px;" />
+          <select id="wsdb-cat" style="width:auto;">
+            <option value="ALL">全部分类</option>
+          </select>
+          <label class="chk"><input type="checkbox" id="wsdb-untr" /> 仅看未译</label>
+          <select id="wsdb-page-size" style="width:auto;">
+            <option value="50" selected>50 条/页</option>
+            <option value="100">100 条/页</option>
+            <option value="200">200 条/页</option>
+          </select>
+        </div>
+        <div class="pager">
+          <span id="wsdb-pager-info">加载中...</span>
+          <div class="row">
+            <button type="button" class="btn btn-sm" id="btn-wsdb-prev">上一页</button>
+            <span id="wsdb-page-num" class="mono">1 / 1</span>
+            <button type="button" class="btn btn-sm" id="btn-wsdb-next">下一页</button>
+          </div>
+        </div>
+        <div id="wsdb-list" class="g-list"></div>
+        <div class="field" style="margin-top:2px;">
+          <label>批量导入覆盖数据库词表（支持一次性写入 2000+ 条，直接写回工作区 glossary.json 并锁死）</label>
+          <textarea id="wsdb-batch-text" style="min-height:70px;" placeholder='例如：ポーション&#9;治疗药水  或  {"ポーション":"治疗药水","聖剣":"圣剑"}'></textarea>
+          <div class="row" style="justify-content:space-between;margin-top:4px;">
+            <select id="wsdb-batch-fmt" style="width:auto;">
+              <option value="auto">自动识别</option>
+              <option value="json">JSON (LinguaGacha / 字典)</option>
+              <option value="tsv">TSV / 文本行</option>
+            </select>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-wsdb-batch-import">导入覆盖数据库词表</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="modal-guide">取消</button>
+      <button class="btn btn-primary" id="btn-save-guide">保存规范</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL 3: IMPORT FROM TRANSLATE-HELPER ==================== -->
+<div id="modal-import" class="modal-backdrop">
+  <div class="modal-dialog" style="max-width:500px;">
+    <div class="modal-header">
+      <button class="btn btn-sm" data-close="modal-import">← 返回</button>
+      <div class="modal-title">从翻译助手选择性导入</div>
+      <div style="width:54px;"></div>
+    </div>
+    <div class="modal-body">
+      <div class="row" style="justify-content:space-between;">
+        <span class="muted">检测到的翻译助手数据：</span>
+        <span id="th-detect-badge" class="badge">检测中</span>
+      </div>
+      <div class="notice">
+        提示：导入为<strong>只读复制</strong>到 GameLoc 独立存储，绝不修改翻译助手原文件。若勾选「同时复制 API 信息」将会把对应的 Base URL、模型与 API Key 复制过来；你也可以只勾选导入翻译规范，不导入 API 信息。
+      </div>
+      <label class="chk"><input type="checkbox" id="chk-imp-guides" checked /> 导入翻译规范（全局规范 + 作品档案规范）</label>
+      <label class="chk"><input type="checkbox" id="chk-imp-apis" /> 同时复制 API 信息（含 API Key）</label>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="modal-import">取消</button>
+      <button class="btn btn-primary" id="btn-do-import">确认导入</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL 4: LEAD RAW ARCHIVE VIEWER ==================== -->
+<div id="modal-raw-archive" class="modal-backdrop">
+  <div class="modal-dialog wide">
+    <div class="modal-header">
+      <button class="btn btn-sm" data-close="modal-raw-archive">← 返回</button>
+      <div class="modal-title">领航模型原始返回留档</div>
+      <span id="raw-archive-chars" class="badge">0 字</span>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label>原始留档文件路径（完整未裁切文本，便于逐条核查领航译名）</label>
+        <div class="row-nowrap">
+          <input id="raw-archive-path" class="mono-in" type="text" readonly />
+          <button type="button" class="btn btn-sm" id="btn-copy-raw-text">复制全文</button>
+          <button type="button" class="btn btn-sm" id="btn-copy-raw-path">复制路径</button>
+          <button type="button" class="btn btn-sm" id="btn-open-raw-dir">打开目录</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>完整规范原文（可直接粘贴外部 AI 优化后的终版并覆盖导入）</label>
+        <textarea id="raw-archive-text" class="mono-in" style="min-height:360px;"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <label class="chk" style="margin-right:auto;"><input type="checkbox" id="chk-raw-overwrite-db" checked /> 覆盖已有数据库词表译名</label>
+      <button class="btn" data-close="modal-raw-archive">关闭</button>
+      <button class="btn btn-primary" id="btn-reimport-raw-archive">导入并覆盖</button>
+      <span class="help-tip" data-tip="将编辑后的完整规范保存回留档，并自动拆解专名表与人设标题短名：数据库词条同步至工作区词表与 1-hop 图谱，纯剧情专名写入作品词库，同时净化规范正文避免批翻重复注入。">?</span>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL 5: CHUNK INSPECTOR & SINGLE RETRANSLATE ==================== -->
+<div id="modal-chunk" class="modal-backdrop">
+  <div class="modal-dialog wide">
+    <div class="modal-header">
+      <button class="btn btn-sm" data-close="modal-chunk">← 返回矩阵</button>
+      <div class="modal-title mono" id="modal-chunk-title">切片详情</div>
+      <span id="modal-chunk-status" class="badge">-</span>
+    </div>
+    <div class="modal-body">
+      <div id="modal-chunk-meta" class="muted mono"></div>
+      <div id="modal-chunk-error" class="issue-box" style="display:none;"></div>
+      <div id="modal-chunk-pairs" class="list-box" style="max-height:380px;"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" id="btn-chunk-re-main">用主力模型重翻本块</button>
+      <button class="btn btn-primary" id="btn-chunk-re-lead">用领航模型重翻本块</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL 6: PILOT EXEMPLAR PREVIEW & FINE-TUNE ==================== -->
+<div id="modal-pilot" class="modal-backdrop">
+  <div class="modal-dialog wide">
+    <div class="modal-header">
+      <button class="btn btn-sm" data-close="modal-pilot">← 返回</button>
+      <div class="modal-title">领航标杆预览与微调</div>
+      <span id="modal-pilot-key" class="badge info mono">-</span>
+    </div>
+    <div class="modal-body">
+      <div class="muted">微调后的标杆译文将作为 Layer 0 固定前缀注入全部并发泳道；支持直接粘贴纯 <code>[#编号]</code> 译文，或「复制标杆」导出的 <code>原文：/译文：</code> 对照格式（保存时自动提取译文并校验锚点与控制符）。</div>
+      <div class="grid-2">
+        <div class="field">
+          <label>标杆原文（只读）</label>
+          <textarea id="ed-pilot-src" class="mono-in" readonly style="min-height:260px;background:var(--bg-secondary);"></textarea>
+        </div>
+        <div class="field">
+          <label>标杆译文（可直接微调）</label>
+          <textarea id="ed-pilot-tgt" class="mono-in" style="min-height:260px;"></textarea>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="modal-pilot">取消</button>
+      <button class="btn btn-primary" id="btn-save-pilot">校验并保存标杆</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL 7: GRANULAR RESET TRANSLATION PROGRESS ==================== -->
+<div id="modal-reset" class="modal-backdrop">
+  <div class="modal-dialog">
+    <div class="modal-header">
+      <div class="modal-title">重置翻译进度（保留解包与提取成果）</div>
+      <button class="btn btn-sm" data-close="modal-reset">✕</button>
+    </div>
+    <div class="modal-body" style="gap:10px;">
+      <div class="muted">请选择清除范围。所有档位均严格保留 <span class="mono">01_unpacked</span>、<span class="mono">02_extracted/maps</span>、<span class="mono">03_to_translate</span> 与作品规范。</div>
+      <label class="card" style="padding:10px;cursor:pointer;gap:4px;">
+        <div class="row"><input type="radio" name="reset-scope" value="pilot" /><strong>1. 仅重抽标杆片（Pilot）</strong></div>
+        <div class="muted-sm">清除 <span class="mono">pilot_exemplar.json</span>；保留核心数据库、术语表与全部剧情译文。</div>
+      </label>
+      <label class="card" style="padding:10px;cursor:pointer;gap:4px;">
+        <div class="row"><input type="radio" name="reset-scope" value="database" checked /><strong>2. 重置核心数据库与标杆（Database + Pilot）</strong></div>
+        <div class="muted-sm">清除 <span class="mono">db_core_translated.json</span>、<span class="mono">04_translated/database/*</span>、标杆与数据库切片，并重建干净待译术语表；保留已翻剧情。</div>
+      </label>
+      <label class="card" style="padding:10px;cursor:pointer;gap:4px;">
+        <div class="row"><input type="radio" name="reset-scope" value="scripts" /><strong>3. 仅重置剧情批翻（Scripts）</strong></div>
+        <div class="muted-sm">清除 <span class="mono">04_translated/scripts/*</span>、剧情切片与上下文摘要；保留核心数据库、术语表与标杆。</div>
+      </label>
+      <label class="card" style="padding:10px;cursor:pointer;gap:4px;">
+        <div class="row"><input type="radio" name="reset-scope" value="proofread" /><strong>4. 撤销校对修改并重置校对进度（Proofread）</strong></div>
+        <div class="muted-sm">自动将已写入的校对修改逐条撤销还原回 Stage 3 初翻译文，并清除 <span class="mono">proofread_report.json</span> 与所有切片的校对标记；保留全部数据库、标杆与初翻译文。</div>
+      </label>
+      <label class="card" style="padding:10px;cursor:pointer;gap:4px;">
+        <div class="row"><input type="radio" name="reset-scope" value="all_translation" /><strong>5. 全部翻译进度归零（All Translation）</strong></div>
+        <div class="muted-sm">清空全部数据库与剧情译文、标杆、飞轮断点并重建干净术语表，从 Stage 1 重新开始。</div>
+      </label>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="modal-reset">取消</button>
+      <button class="btn btn-danger-outline" id="btn-confirm-reset">确认清除</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const pending = new Map();
+  let rpcId = 1;
+  let toastTimer = null;
+  let pollTimer = null;
+  let dashboard = null;
+  let selectedDocIds = new Set();
+  let docSelectionLoadedWs = null;
+  let selectedGlobalGuideIds = new Set();
+  let concurrencyVal = 1;
+  let uiPrefsAppliedWs = null;
+  let editingGuideId = "";
+
+  function applyConcurrencyButtons(val) {
+    concurrencyVal = Number(val || 1);
+    document.querySelectorAll("#seg-concurrency .seg-btn").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.val || 1) === concurrencyVal);
+    });
+  }
+
+  function getStageModelsSelection() {
+    return {
+      lead_api_id: $("sel-lead-api") ? $("sel-lead-api").value : "",
+      db_api_id: $("sel-db-api") ? $("sel-db-api").value : "",
+      pilot_api_id: $("sel-pilot-api") ? $("sel-pilot-api").value : "",
+      main_api_id: $("sel-main-api") ? $("sel-main-api").value : "",
+      critique_api_id: $("sel-critique-api") ? $("sel-critique-api").value : "",
+      review_api_id: $("sel-review-api") ? $("sel-review-api").value : ""
+    };
+  }
+
+  function saveUiPrefsSilent(includeDocSelection = false) {
+    const ws = $("inp-workspace") ? $("inp-workspace").value.trim() : "";
+    const wId = $("sel-work-guide") ? $("sel-work-guide").value : "";
+    const payload = {
+      action: "save_ui_prefs",
+      workspace: ws || undefined,
+      global_guide_ids: [...selectedGlobalGuideIds],
+      work_guide_id: wId,
+      concurrency: concurrencyVal,
+      stage_models: getStageModelsSelection()
+    };
+    if (includeDocSelection && ws && docSelectionLoadedWs === ws) {
+      payload.selected_doc_ids = [...selectedDocIds];
+    }
+    callTool("app_style_guides", payload).catch(() => {});
+  }
+  let editingApiOriginalId = "";
+
+  function showToast(msg, ms = 2800) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), ms);
+  }
+
+  function openModal(id) { $(id).classList.add("open"); }
+  function closeModal(id) { $(id).classList.remove("open"); }
+  document.querySelectorAll("[data-close]").forEach((b) => {
+    b.addEventListener("click", () => closeModal(b.dataset.close));
+  });
+  document.querySelectorAll(".modal-backdrop").forEach((bd) => {
+    bd.addEventListener("click", (e) => { if (e.target === bd) bd.classList.remove("open"); });
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") document.querySelectorAll(".modal-backdrop.open").forEach((m) => m.classList.remove("open"));
+  });
+
+  function applyHostContext(ctx) {
+    if (!ctx || typeof ctx !== "object") return;
+    if (ctx.theme === "dark" || ctx.theme === "light") document.documentElement.setAttribute("data-theme", ctx.theme);
+    if (ctx.styles && ctx.styles.variables) {
+      const root = document.documentElement.style;
+      Object.keys(ctx.styles.variables).forEach((k) => { if (k.startsWith("--")) root.setProperty(k, ctx.styles.variables[k]); });
+    }
+    if (ctx.safeAreaInsets && typeof ctx.safeAreaInsets.top === "number") {
+      document.documentElement.style.setProperty("--host-top-inset", Math.max(44, ctx.safeAreaInsets.top) + "px");
+    }
+  }
+
+  function postRpc(msg) { if (window.parent && window.parent !== window) window.parent.postMessage(msg, "*"); }
+  function sendReq(method, params, timeoutMs = 120000) {
+    const id = rpcId++;
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => { pending.delete(id); reject(new Error("RPC timeout: " + method)); }, timeoutMs);
+      pending.set(id, {
+        resolve: (v) => { clearTimeout(t); resolve(v); },
+        reject: (e) => { clearTimeout(t); reject(e); }
+      });
+      postRpc({ jsonrpc: "2.0", id, method, params: params || {} });
+    });
+  }
+  function extractPayload(res) {
+    if (!res) return {};
+    if (res.isError) throw new Error((res.content && res.content[0] && res.content[0].text) || "Tool call failed");
+    return (res.structuredContent && typeof res.structuredContent === "object") ? res.structuredContent : res;
+  }
+  async function callTool(name, args) { return extractPayload(await sendReq("tools/call", { name, arguments: args || {} })); }
+
+  window.addEventListener("message", (ev) => {
+    const msg = ev.data;
+    if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
+    if (Object.prototype.hasOwnProperty.call(msg, "id") && !msg.method) {
+      const p = pending.get(msg.id);
+      if (p) {
+        pending.delete(msg.id);
+        if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+        else p.resolve(msg.result);
+      }
+      return;
+    }
+    if (msg.method === "ui/notifications/host-context-changed" && msg.params) applyHostContext(msg.params);
+    else if (msg.method === "ui/notifications/tool-result" && msg.params) {
+      const payload = extractPayload(msg.params);
+      if (payload && payload.adapters) renderDashboard(payload);
+    }
+  });
+
+  function setGuideExtractStatus(mode, text) {
+    const el = $("guide-extract-status");
+    const txt = $("guide-extract-status-text");
+    if (!mode) {
+      el.style.display = "none";
+      return;
+    }
+    el.className = "extract-pill " + mode;
+    txt.textContent = text;
+    el.style.display = "inline-flex";
+  }
+
+  function updatePipelineProgress(job, matrixCounts) {
+    const wrap = $("pipe-progress-wrap");
+    const pauseBtn = $("btn-pause-mode-b");
+    if (!job || typeof job !== "object") {
+      wrap.style.display = "none";
+      if (pauseBtn) pauseBtn.style.display = "none";
+      renderLinearWorkflow(null, matrixCounts);
+      return;
+    }
+    const status = String(job.status || job.state || job.phase || "");
+    if (!status || status === "idle" || status === "extracted") {
+      wrap.style.display = "none";
+      if (pauseBtn) pauseBtn.style.display = "none";
+      renderLinearWorkflow(job, matrixCounts);
+      return;
+    }
+    const doneDocs = (Number(job.translated_docs) || 0) + (Number(job.skipped_docs) || 0);
+    const totalDocs = Number(job.total_docs) || (
+      dashboard && dashboard.workspace_info && dashboard.workspace_info.progress
+        ? Number(dashboard.workspace_info.progress.total_docs) || 0
+        : 0
+    );
+    const totalChunks = Number(job.total_chunks) || 0;
+    const isDone = (status === "done" || status === "injected" || status === "validated");
+    const isErr = (status === "circuit_broken" || status === "error");
+    const isPaused = (status === "paused" || status === "interrupted");
+    const hasPilotObj = !!(dashboard && dashboard.workspace_info && dashboard.workspace_info.pilot_exemplar && (dashboard.workspace_info.pilot_exemplar.exemplar_text || dashboard.workspace_info.pilot_exemplar.pilot_target_block));
+    const isAwait = (status === "awaiting_pilot_approval" || (!!job.awaiting_pilot_approval && hasPilotObj));
+    const isRunning = (status === "running" || status === "starting" || status === "pilot_database" || status === "pilot_exemplar" || status === "translating_database" || status === "translating" || status === "proofread" || status === "proofread_critique" || status === "proofread_review");
+
+    if (pauseBtn) pauseBtn.style.display = isRunning ? "inline-flex" : "none";
+
+    const mc = matrixCounts && matrixCounts.total > 0 ? matrixCounts : null;
+    const mcDone = mc ? ((Number(mc.done) || 0) + (Number(mc.pilot) || 0)) : 0;
+
+    let pct = 0;
+    if (isDone) pct = 100;
+    else if (mc && mc.total > 0) pct = Math.min(99, Math.round((mcDone / mc.total) * 100));
+    else if (totalDocs > 0) pct = Math.min(99, Math.round((doneDocs / totalDocs) * 100));
+    if (isRunning && pct < 4) pct = 4;
+
+    const fill = $("pipe-progress-fill");
+    fill.style.width = pct + "%";
+    fill.className = "prog-fill " + (isDone ? "ok" : (isErr ? "err" : ((isAwait || isPaused) ? "warn" : (isRunning ? "running" : ""))));
+
+    let phaseLabel = "翻译进行中";
+    if (isDone) phaseLabel = "全部完成";
+    else if (isErr) phaseLabel = "已熔断 / 出错";
+    else if (status === "interrupted") phaseLabel = "上次任务已中断（可无损续翻）";
+    else if (isPaused) phaseLabel = "已安全暂停（断点已落盘）";
+    else if (isAwait) phaseLabel = "等待标杆批准";
+    else if (job.phase === "pilot_database") phaseLabel = "领航·核心数据库锁词中";
+    else if (job.phase === "pilot_exemplar") phaseLabel = "领航·试翻标杆中";
+    else if (job.phase === "proofread" || job.phase === "proofread_critique" || job.phase === "proofread_review") phaseLabel = "双模型校对中";
+
+    const countInfo = mc
+      ? ("切片 " + mcDone + " / " + mc.total + (mc.abnormal > 0 ? (" · 异常 " + mc.abnormal) : ""))
+      : (totalDocs > 0 ? ("文档 " + doneDocs + " / " + totalDocs + (totalChunks > 0 ? (" · 已处理 " + totalChunks + " 块") : "")) : (totalChunks > 0 ? ("已处理 " + totalChunks + " 块") : ""));
+    $("pipe-progress-label").textContent = phaseLabel + (countInfo ? (" · " + countInfo) : "");
+    $("pipe-progress-pct").textContent = pct + "%";
+    wrap.style.display = "flex";
+    renderLinearWorkflow(job, matrixCounts);
+  }
+
+  function setStepVisual(stepNum, state, badgeText, descText) {
+    const el = $("step-" + stepNum);
+    const node = $("step-" + stepNum + "-node");
+    const badge = $("step-" + stepNum + "-badge");
+    const desc = $("step-" + stepNum + "-desc");
+    if (!el) return;
+    el.className = "step-item " + (state || "");
+    if (node) node.textContent = (state === "done") ? "✓" : String(stepNum);
+    if (badge) {
+      badge.textContent = badgeText || "";
+      badge.className = "badge " + (state === "done" ? "ok" : (state === "warn" ? "warn" : (state === "active" ? "info" : "")));
+    }
+    if (desc && descText) desc.textContent = descText;
+  }
+
+  function renderLinearWorkflow(job, matrixCounts) {
+    const wsInfo = dashboard && dashboard.workspace_info;
+    const prog = (wsInfo && wsInfo.progress) || {};
+    const pilot = wsInfo && wsInfo.pilot_exemplar;
+    const pr = wsInfo && wsInfo.proofread_report;
+    const mf = wsInfo && wsInfo.manifest;
+    const direct = !!($("chk-direct-through") && $("chk-direct-through").checked);
+
+    const status = job ? String(job.status || job.state || job.phase || "") : "";
+    const phase = job ? String(job.phase || "") : "";
+    const isRunning = (
+      status === "running" || status === "starting" ||
+      status === "pilot_database" || status === "pilot_exemplar" ||
+      status === "translating_database" || status === "translating" ||
+      status === "proofread" || status === "proofread_critique" || status === "proofread_review"
+    );
+    const isPausedOrInterrupted = (status === "paused" || status === "interrupted");
+    const isErr = (status === "circuit_broken" || status === "error");
+    const hasWorkGuide = !!($("sel-work-guide") && $("sel-work-guide").value);
+    const pilotExists = !!(pilot && (pilot.exemplar_text || pilot.pilot_target_block));
+    const pilotApproved = !!(pilot && pilot.approved);
+    const isAwaitPilot = (status === "awaiting_pilot_approval" || (!!(job && job.awaiting_pilot_approval) && pilotExists));
+    const docsList = (wsInfo && wsInfo.documents) || [];
+    const activeDocsList = (selectedDocIds && selectedDocIds.size > 0)
+      ? docsList.filter((x) => selectedDocIds.has(x.doc_id))
+      : docsList;
+    const dbDocsList = activeDocsList.filter((x) => x.doc_kind === "database");
+    const dbDocsDone = dbDocsList.length === 0 || dbDocsList.every((x) => x.translated_exists && x.translated_units >= x.unit_count);
+    const isDoneAll = (status === "done" || status === "injected" || status === "validated");
+    const totalDocs = Number(prog.total_docs) || 0;
+    const readyDocs = Number(prog.ready_docs) || 0;
+    const allDocsReady = (totalDocs > 0 && readyDocs >= totalDocs);
+    const step4Done = isDoneAll || allDocsReady;
+    const step4Unlocked = direct || pilotApproved || step4Done;
+    const inDbRun = isRunning && (phase === "pilot_database" || phase === "translating_database");
+    const inPilotRun = isRunning && (phase === "pilot_exemplar");
+    const inProofreadRun = isRunning && (phase === "proofread" || phase === "proofread_critique" || phase === "proofread_review");
+    const inBatchRun = isRunning && !inDbRun && !inPilotRun && !inProofreadRun;
+
+    // Step 1: Style Guide
+    setStepVisual(
+      1,
+      hasWorkGuide ? "done" : "active",
+      hasWorkGuide ? "已绑定" : "待配置",
+      hasWorkGuide
+        ? "已绑定当前作品档案规范与术语表；如需调整人设或专名，可重新提炼或在「规范与词库」编辑。"
+        : "尚未绑定作品规范，建议先点击「领航提炼作品规范」或从上方下拉框选择。"
+    );
+    $("btn-step1-extract").disabled = isRunning;
+    if ($("btn-auto-extract-guide")) $("btn-auto-extract-guide").disabled = isRunning;
+
+    // Step 2: Core Database Lock-in
+    const btnRun2 = $("btn-run-mode-b");
+    const btnResetDb = $("btn-step2-reset-db");
+    const dbLocked = dbDocsDone || pilotExists || pilotApproved || step4Done;
+    if (inDbRun) {
+      setStepVisual(2, "active", "锁词中", "正在按 4 波次锁死核心数据库词名与术语表，如需中断请点击下方「平滑暂停」。");
+      btnRun2.style.display = "none";
+      btnResetDb.style.display = "none";
+    } else if (dbLocked) {
+      setStepVisual(
+        2,
+        "done",
+        dbDocsList.length === 0 ? "已跳过" : "已锁词",
+        dbDocsList.length === 0
+          ? "当前勾选范围不含核心数据库文档，可直接进入 Step 3 试翻标杆。"
+          : "核心数据库词名与术语图谱已就绪。如需重跑核心数据库可点击回退重做。"
+      );
+      btnRun2.style.display = "none";
+      btnResetDb.style.display = dbDocsList.length === 0 ? "none" : "inline-flex";
+    } else {
+      const s2Paused = isPausedOrInterrupted && !dbLocked;
+      setStepVisual(
+        2,
+        s2Paused ? "warn" : "active",
+        s2Paused ? "已中断 · 可续" : "待执行",
+        s2Paused
+          ? "核心数据库锁词已中断，已完成切片已原子落盘，点击按钮即可从断点续跑。"
+          : (direct ? "已勾选直通模式：点击后将自动完成数据库锁词、标杆试翻并直通全量批翻。" : "按 4 波次依赖顺序锁死核心数据库词名，完成后将自动进入 Step 3 试翻标杆。")
+      );
+      btnRun2.style.display = "inline-flex";
+      btnRun2.textContent = s2Paused ? "从断点继续数据库锁词" : (direct ? "全自动一键翻译（锁词 → 全量）" : "开始核心数据库锁词");
+      btnResetDb.style.display = s2Paused ? "inline-flex" : "none";
+    }
+    btnRun2.disabled = isRunning;
+    btnResetDb.disabled = isRunning;
+
+    // Step 3: Pilot Exemplar
+    const btnPilot3 = $("btn-step3-pilot");
+    const btnApprove3 = $("btn-approve-pilot");
+    const btnEdit3 = $("btn-step2-edit-pilot");
+    const btnResetPilot = $("btn-step2-reset-pilot");
+    if (inPilotRun) {
+      setStepVisual(3, "active", "试翻中", "标杆模型正在试翻高对白密度主役片段，用于全量批翻文风定调...");
+      btnPilot3.style.display = "none";
+      btnApprove3.style.display = "none";
+      btnEdit3.style.display = "none";
+      btnResetPilot.style.display = "none";
+    } else if (pilotApproved || step4Done) {
+      setStepVisual(3, "done", "已定调批准", "标杆范例已批准并钉死至 Layer 0，可随时微调或重抽。");
+      btnPilot3.style.display = "none";
+      btnApprove3.style.display = "none";
+      btnEdit3.style.display = pilotExists ? "inline-flex" : "none";
+      btnResetPilot.style.display = pilotExists ? "inline-flex" : "none";
+    } else if (isAwaitPilot || (pilotExists && !pilotApproved)) {
+      setStepVisual(3, "warn", "待验收标杆", "标杆译文已生成！请查阅下方预览，确认无误后点击绿色按钮进入全量批翻，或先微调标杆。");
+      btnPilot3.style.display = "none";
+      btnApprove3.style.display = "inline-flex";
+      btnEdit3.style.display = "inline-flex";
+      btnResetPilot.style.display = "inline-flex";
+    } else if (dbLocked) {
+      setStepVisual(3, "active", "待试翻", "核心数据库已锁词，点击下方按钮由右侧所选标杆模型试翻定调片段。");
+      btnPilot3.style.display = "inline-flex";
+      btnApprove3.style.display = "none";
+      btnEdit3.style.display = "none";
+      btnResetPilot.style.display = "none";
+    } else {
+      setStepVisual(3, "locked", "等待 Step 2", "完成 Step 2 核心数据库锁词后自动执行标杆试翻。");
+      btnPilot3.style.display = "none";
+      btnApprove3.style.display = "none";
+      btnEdit3.style.display = "none";
+      btnResetPilot.style.display = "none";
+    }
+    btnPilot3.disabled = isRunning;
+    btnApprove3.disabled = isRunning;
+    btnEdit3.disabled = isRunning;
+    btnResetPilot.disabled = isRunning;
+
+    // Step 4: Main Full Batch Translation (Dual-Pool Flywheel)
+    const btnStep4 = $("btn-step3-run");
+    const btnPause = $("btn-pause-mode-b");
+    const btnResetScripts = $("btn-step3-reset-scripts");
+
+    if (inBatchRun) {
+      setStepVisual(4, "active", "飞轮批翻中", "主力模型双池飞轮正在并发翻译，点击「平滑暂停」可在当前块落盘后安全退出。");
+      btnStep4.style.display = "none";
+      btnPause.style.display = "inline-flex";
+      btnResetScripts.style.display = "none";
+    } else if (inDbRun || inPilotRun || inProofreadRun) {
+      setStepVisual(4, step4Unlocked ? "active" : "locked", (inDbRun || inPilotRun) ? "等待前置" : "已完成", (inDbRun || inPilotRun) ? "等待前置锁词与标杆完成..." : "正在执行 Step 5 校对...");
+      btnStep4.style.display = "none";
+      btnPause.style.display = "inline-flex";
+      btnResetScripts.style.display = "none";
+    } else if (step4Done) {
+      setStepVisual(4, "done", "已完成", "全部选定文档已翻译完成（" + readyDocs + "/" + totalDocs + "）。可进入 Step 5 校对，或在下方矩阵单块重翻。");
+      btnStep4.style.display = "inline-flex";
+      btnStep4.textContent = "检查并补翻遗漏块";
+      btnStep4.className = "btn btn-sm";
+      btnStep4.disabled = false;
+      btnPause.style.display = "none";
+      btnResetScripts.style.display = "inline-flex";
+    } else if (!step4Unlocked) {
+      setStepVisual(4, "locked", "未解锁", "请先完成 Step 3 并批准标杆后解锁全量批翻（或勾选上方「直通模式」）。");
+      btnStep4.style.display = "inline-flex";
+      btnStep4.textContent = "开始全量翻译";
+      btnStep4.className = "btn btn-sm";
+      btnStep4.disabled = true;
+      btnPause.style.display = "none";
+      btnResetScripts.style.display = "none";
+    } else if (isPausedOrInterrupted || isErr) {
+      const mcTotal = matrixCounts ? (Number(matrixCounts.total) || 0) : 0;
+      const mcDone = matrixCounts ? ((Number(matrixCounts.done) || 0) + (Number(matrixCounts.pilot) || 0)) : 0;
+      const progNote = mcTotal > 0 ? ("（当前已完成 " + mcDone + "/" + mcTotal + " 块）") : "";
+      setStepVisual(
+        4,
+        "warn",
+        isErr ? "已熔断 · 可续" : "已中断 · 可续",
+        "上次批翻已安全中断" + progNote + "，已完成切片已原子落盘。点击绿色按钮从断点无损续翻。"
+      );
+      btnStep4.style.display = "inline-flex";
+      btnStep4.textContent = "从断点继续全量翻译";
+      btnStep4.className = "btn btn-success btn-sm";
+      btnStep4.disabled = false;
+      btnPause.style.display = "none";
+      btnResetScripts.style.display = "inline-flex";
+    } else {
+      setStepVisual(4, "active", "就绪", "标杆已批准，点击即可按上方选定的双池并发档位启动全量批翻。");
+      btnStep4.style.display = "inline-flex";
+      btnStep4.textContent = "开始全量翻译";
+      btnStep4.className = "btn btn-success btn-sm";
+      btnStep4.disabled = false;
+      btnPause.style.display = "none";
+      btnResetScripts.style.display = "inline-flex";
+    }
+    btnResetScripts.disabled = isRunning;
+
+    // Step 5: Proofread & Inject
+    const btnPr = $("btn-run-proofread");
+    const btnOpenReset = $("btn-open-reset");
+    if (inProofreadRun) {
+      setStepVisual(5, "active", "校对中", "正在执行双模型校对（右侧挑刺模型 → 终审模型带上下文复核）...");
+    } else if (step4Done && (pr || (mf && mf.state === "injected"))) {
+      setStepVisual(5, "done", mf && mf.state === "injected" ? "已回封" : "已校对", "译后校对/回封已完成，可重复执行校对、撤销重置或前往「工作台」部署补丁。");
+    } else if (step4Done) {
+      setStepVisual(5, "active", "就绪", "全量翻译已完成，可在右侧选好挑刺与终审模型后执行译后校对，或前往「工作台」回封补丁。");
+    } else {
+      setStepVisual(5, "locked", "未解锁", "待 Step 4 全量翻译完成后解锁译后双模型校对。");
+    }
+    btnPr.disabled = isRunning || !step4Done;
+    btnOpenReset.disabled = isRunning;
+  }
+
+  function esc(s) { return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+  function updateRunButtonLabel() {
+    const wsInfo = dashboard && dashboard.workspace_info;
+    const pState = (dashboard && dashboard.bg_job) || (wsInfo && wsInfo.pipeline_state) || null;
+    renderLinearWorkflow(pState, dashboard && dashboard.matrix_counts);
+  }
+
+  function updateSelectedScopeBadges() {
+    const total = (dashboard && dashboard.workspace_info && dashboard.workspace_info.documents) ? dashboard.workspace_info.documents.length : 0;
+    const cnt = selectedDocIds.size;
+    $("sel-count-badge").textContent = "已选 " + cnt + " / " + total;
+    $("selected-scope-badge").textContent = (cnt === 0 || cnt === total) ? ("全量文档 (" + total + ")") : ("已勾选 " + cnt + " / " + total + " 份");
+    $("global-sel-count").textContent = "已选 " + selectedGlobalGuideIds.size + " 项";
+  }
+
+  function openApiModal(profile) {
+    const apiBundle = (dashboard && dashboard.api_profiles) || {};
+    if (profile) {
+      editingApiOriginalId = profile.id;
+      $("modal-api-title").textContent = "编辑节点: " + profile.name;
+      $("ed-api-id").value = profile.id || "";
+      $("ed-api-name").value = profile.name || "";
+      $("ed-api-base").value = profile.base_url || "";
+      $("ed-api-model").value = profile.model || "";
+      $("ed-api-key").value = "";
+      $("ed-api-timeout").value = profile.timeout_sec || 120;
+      $("ed-api-temp").value = (profile.temperature !== undefined) ? profile.temperature : 0.2;
+      $("ed-api-effort").value = profile.reasoning_effort || "";
+      const roles = profile.roles || ["main"];
+      $("ed-role-lead").checked = roles.includes("lead");
+      $("ed-role-main").checked = roles.includes("main");
+      $("ed-def-lead").checked = (profile.id === apiBundle.default_lead_id);
+      $("ed-def-main").checked = (profile.id === apiBundle.default_main_id);
+      $("btn-modal-test-api").style.display = "inline-flex";
+    } else {
+      editingApiOriginalId = "";
+      $("modal-api-title").textContent = "新增 API 节点";
+      $("ed-api-id").value = "";
+      $("ed-api-name").value = "";
+      $("ed-api-base").value = "";
+      $("ed-api-model").value = "";
+      $("ed-api-key").value = "";
+      $("ed-api-timeout").value = 120;
+      $("ed-api-temp").value = 0.2;
+      $("ed-api-effort").value = "";
+      $("ed-role-lead").checked = false;
+      $("ed-role-main").checked = true;
+      $("ed-def-lead").checked = false;
+      $("ed-def-main").checked = false;
+      $("btn-modal-test-api").style.display = "none";
+    }
+    $("ed-api-key").type = "password";
+    $("btn-toggle-key").textContent = "显示";
+    openModal("modal-api");
+  }
+
+  let editingGuideGlossary = [];
+  let editingGuideRawArchivePath = "";
+  let glPage = 1;
+  let glPageSize = 50;
+  let glEditingSrc = null;
+
+  let wsdbPage = 1;
+  let wsdbPageSize = 50;
+  let wsdbTotalPages = 1;
+  let wsdbItems = [];
+  let wsdbEditingKey = null;
+
+  function switchGuideModalTab(tab) {
+    $("gm-tab-text").classList.toggle("active", tab === "text");
+    $("gm-tab-glossary").classList.toggle("active", tab === "glossary");
+    $("gm-tab-wsdb").classList.toggle("active", tab === "wsdb");
+    $("gm-pane-text").style.display = (tab === "text") ? "flex" : "none";
+    $("gm-pane-glossary").style.display = (tab === "glossary") ? "flex" : "none";
+    $("gm-pane-wsdb").style.display = (tab === "wsdb") ? "flex" : "none";
+    $("btn-clear-glossary").style.display = (tab === "glossary") ? "inline-flex" : "none";
+    $("btn-export-wsdb").style.display = (tab === "wsdb") ? "inline-flex" : "none";
+    if (tab === "glossary") renderGuideGlossaryList();
+    if (tab === "wsdb") loadWsDbGlossary();
+  }
+
+  function updateGuideGlossaryTabLabel() {
+    const scope = $("ed-guide-scope").value;
+    const prefix = scope === "global" ? "通用词库" : "角色表与词库";
+    $("gm-tab-glossary").textContent = prefix + " (" + editingGuideGlossary.length + ")";
+  }
+
+  function renderGuideGlossaryList() {
+    updateGuideGlossaryTabLabel();
+    const q = ($("gl-search").value || "").trim().toLowerCase();
+    const filtered = q
+      ? editingGuideGlossary.filter((x) =>
+          (x.src || "").toLowerCase().includes(q) ||
+          (x.dst || "").toLowerCase().includes(q) ||
+          (x.info || "").toLowerCase().includes(q)
+        )
+      : editingGuideGlossary;
+
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / glPageSize));
+    if (glPage > totalPages) glPage = totalPages;
+    if (glPage < 1) glPage = 1;
+    const start = (glPage - 1) * glPageSize;
+    const slice = filtered.slice(start, start + glPageSize);
+
+    $("gl-pager-info").textContent = "共 " + editingGuideGlossary.length + " 条" + (q ? ("（匹配 " + total + " 条）") : "");
+    $("gl-page-num").textContent = glPage + " / " + totalPages;
+    $("btn-gl-prev").disabled = (glPage <= 1);
+    $("btn-gl-next").disabled = (glPage >= totalPages);
+
+    const listEl = $("gl-list");
+    listEl.innerHTML = slice.length ? "" : '<div class="muted" style="padding:12px 4px;">暂无匹配词条，可在上方添加或下方批量导入。</div>';
+
+    slice.forEach((item) => {
+      if (glEditingSrc === item.src) {
+        const box = document.createElement("div");
+        box.className = "g-row-edit";
+        box.innerHTML =
+          '<div class="row-nowrap">' +
+            '<input type="text" class="gl-ed-src" value="' + esc(item.src) + '" placeholder="原文 (src)" style="flex:1;" />' +
+            '<input type="text" class="gl-ed-dst" value="' + esc(item.dst) + '" placeholder="译文 (dst)" style="flex:1;" />' +
+          '</div>' +
+          '<div class="row-nowrap">' +
+            '<input type="text" class="gl-ed-info" value="' + esc(item.info || "") + '" placeholder="备注 (可选)" style="flex:1;" />' +
+            '<button type="button" class="btn btn-sm btn-primary gl-ed-save">保存</button>' +
+            '<button type="button" class="btn btn-sm gl-ed-cancel">取消</button>' +
+          '</div>';
+        box.querySelector(".gl-ed-save").addEventListener("click", () => {
+          const newSrc = box.querySelector(".gl-ed-src").value.trim();
+          const newDst = box.querySelector(".gl-ed-dst").value.trim();
+          const newInfo = box.querySelector(".gl-ed-info").value.trim();
+          if (!newSrc) return showToast("原文不能为空");
+          const idx = editingGuideGlossary.findIndex((x) => x.src === item.src);
+          if (idx >= 0) {
+            editingGuideGlossary[idx] = { src: newSrc, dst: newDst, info: newInfo };
+            // Deduplicate if renamed onto existing src
+            editingGuideGlossary = editingGuideGlossary.filter((x, i) => i === idx || x.src !== newSrc);
+          }
+          glEditingSrc = null;
+          renderGuideGlossaryList();
+        });
+        box.querySelector(".gl-ed-cancel").addEventListener("click", () => {
+          glEditingSrc = null;
+          renderGuideGlossaryList();
+        });
+        listEl.appendChild(box);
+      } else {
+        const row = document.createElement("div");
+        row.className = "g-row";
+        row.innerHTML =
+          '<div class="g-row-text">' +
+            '<span>' + esc(item.src) + '</span> → <strong>' + esc(item.dst || "(空)") + '</strong>' +
+            (item.info ? (' <span class="muted-sm">· ' + esc(item.info) + '</span>') : '') +
+          '</div>' +
+          '<div class="row" style="flex-shrink:0;">' +
+            '<button type="button" class="btn btn-sm gl-btn-edit">修改</button>' +
+            '<button type="button" class="btn btn-sm btn-danger-outline gl-btn-del">删</button>' +
+          '</div>';
+        row.querySelector(".gl-btn-edit").addEventListener("click", () => {
+          glEditingSrc = item.src;
+          renderGuideGlossaryList();
+        });
+        row.querySelector(".gl-btn-del").addEventListener("click", () => {
+          editingGuideGlossary = editingGuideGlossary.filter((x) => x.src !== item.src);
+          if (glEditingSrc === item.src) glEditingSrc = null;
+          renderGuideGlossaryList();
+        });
+        listEl.appendChild(row);
+      }
+    });
+  }
+
+  async function loadWsDbGlossary() {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) {
+      $("wsdb-pager-info").textContent = "请先在工作台载入工作区";
+      $("wsdb-list").innerHTML = "";
+      return;
+    }
+    try {
+      const r = await callTool("app_workspace_glossary", {
+        action: "list",
+        workspace: ws,
+        query: ($("wsdb-search").value || "").trim(),
+        category: $("wsdb-cat").value || "ALL",
+        only_untranslated: $("wsdb-untr").checked,
+        page: wsdbPage,
+        page_size: wsdbPageSize
+      });
+      wsdbPage = r.page || 1;
+      wsdbTotalPages = r.total_pages || 1;
+      wsdbItems = r.items || [];
+      $("gm-tab-wsdb").textContent = "工作区数据库词表 (" + (r.total || 0) + ")";
+
+      // Populate categories dropdown once/dynamically preserving selection
+      const catSel = $("wsdb-cat");
+      const prevCat = catSel.value || "ALL";
+      const cats = r.categories || [];
+      catSel.innerHTML = '<option value="ALL">全部分类</option>';
+      cats.forEach((c) => {
+        const opt = document.createElement("option");
+        opt.value = c; opt.textContent = c;
+        if (c === prevCat) opt.selected = true;
+        catSel.appendChild(opt);
+      });
+
+      $("wsdb-pager-info").textContent = "共 " + (r.total || 0) + " 条 · 当前筛选 " + (r.filtered_total || 0) + " 条";
+      $("wsdb-page-num").textContent = wsdbPage + " / " + wsdbTotalPages;
+      $("btn-wsdb-prev").disabled = (wsdbPage <= 1);
+      $("btn-wsdb-next").disabled = (wsdbPage >= wsdbTotalPages);
+      renderWsDbList();
+    } catch (e) {
+      $("wsdb-pager-info").textContent = "加载失败: " + e.message;
+    }
+  }
+
+  function renderWsDbList() {
+    const listEl = $("wsdb-list");
+    listEl.innerHTML = wsdbItems.length ? "" : '<div class="muted" style="padding:12px 4px;">暂无匹配的数据库词条。</div>';
+    wsdbItems.forEach((item) => {
+      const rowKey = (item.category || "") + "::" + (item.source || "");
+      if (wsdbEditingKey === rowKey) {
+        const box = document.createElement("div");
+        box.className = "g-row-edit";
+        box.innerHTML =
+          '<div class="row" style="justify-content:space-between;">' +
+            '<span class="mono"><strong>' + esc(item.source) + '</strong></span>' +
+            '<span class="badge info">' + esc(item.category || "Custom") + '</span>' +
+          '</div>' +
+          '<div class="row-nowrap">' +
+            '<input type="text" class="wsdb-ed-tgt" value="' + esc(item.target || "") + '" placeholder="输入锁定译文..." style="flex:1;" />' +
+            '<input type="text" class="wsdb-ed-ctx" value="' + esc(item.context || "") + '" placeholder="上下文/备注" style="flex:1;" />' +
+            '<button type="button" class="btn btn-sm btn-primary wsdb-ed-save">保存写回</button>' +
+            '<button type="button" class="btn btn-sm wsdb-ed-cancel">取消</button>' +
+          '</div>';
+        box.querySelector(".wsdb-ed-save").addEventListener("click", async () => {
+          const newTgt = box.querySelector(".wsdb-ed-tgt").value.trim();
+          const newCtx = box.querySelector(".wsdb-ed-ctx").value.trim();
+          try {
+            await callTool("app_workspace_glossary", {
+              action: "update_entry",
+              workspace: $("inp-workspace").value.trim(),
+              source: item.source,
+              target: newTgt,
+              context: newCtx,
+              category: item.category
+            });
+            item.target = newTgt;
+            item.context = newCtx;
+            wsdbEditingKey = null;
+            renderWsDbList();
+            showToast("已写回工作区数据库词表并锁定");
+          } catch (e) { showToast("保存失败: " + e.message, 3500); }
+        });
+        box.querySelector(".wsdb-ed-cancel").addEventListener("click", () => {
+          wsdbEditingKey = null;
+          renderWsDbList();
+        });
+        listEl.appendChild(box);
+      } else {
+        const row = document.createElement("div");
+        row.className = "g-row";
+        row.innerHTML =
+          '<div class="g-row-text">' +
+            '<span class="badge" style="margin-right:6px;">' + esc(item.category || "Custom") + '</span>' +
+            '<span>' + esc(item.source) + '</span> → ' +
+            (item.target ? ('<strong>' + esc(item.target) + '</strong>') : '<span class="muted-sm">(待译)</span>') +
+            (item.context ? (' <span class="muted-sm">· ' + esc(item.context) + '</span>') : '') +
+          '</div>' +
+          '<button type="button" class="btn btn-sm wsdb-btn-edit" style="flex-shrink:0;">修改</button>';
+        row.querySelector(".wsdb-btn-edit").addEventListener("click", () => {
+          wsdbEditingKey = rowKey;
+          renderWsDbList();
+        });
+        listEl.appendChild(row);
+      }
+    });
+  }
+
+  function openGuideModal(scope, guide) {
+    glPage = 1;
+    glEditingSrc = null;
+    wsdbPage = 1;
+    wsdbEditingKey = null;
+    $("gl-search").value = "";
+    $("wsdb-search").value = "";
+    $("gl-batch-text").value = "";
+    $("wsdb-batch-text").value = "";
+
+    if (guide) {
+      editingGuideId = guide.id;
+      $("modal-guide-title").textContent = (scope === "global" ? "编辑全局规范: " : "作品档案: ") + guide.name;
+      $("ed-guide-name").value = guide.name || "";
+      $("ed-guide-scope").value = guide.scope || scope;
+      $("ed-guide-summary").value = guide.summary || "";
+      $("ed-guide-content").value = guide.content || "";
+      editingGuideGlossary = Array.isArray(guide.glossary)
+        ? guide.glossary.map((x) => ({ src: x.src || "", dst: x.dst || "", info: x.info || "" }))
+        : [];
+      editingGuideRawArchivePath = guide.raw_archive_path || "";
+    } else {
+      editingGuideId = "";
+      $("modal-guide-title").textContent = scope === "global" ? "新增全局翻译规范" : "新增作品档案规范";
+      $("ed-guide-name").value = "";
+      $("ed-guide-scope").value = scope;
+      $("ed-guide-summary").value = "";
+      $("ed-guide-content").value = "";
+      editingGuideGlossary = [];
+      editingGuideRawArchivePath = "";
+    }
+    const hasWs = !!$("inp-workspace").value.trim();
+    $("gm-tab-wsdb").style.display = (scope === "work" && hasWs) ? "inline-flex" : "none";
+    $("btn-view-raw-archive").style.display = editingGuideRawArchivePath ? "inline-flex" : "none";
+    $("ed-guide-chars").textContent = ($("ed-guide-content").value || "").length + " 字";
+    updateGuideGlossaryTabLabel();
+    switchGuideModalTab("text");
+    openModal("modal-guide");
+  }
+
+  function renderDashboard(d) {
+    dashboard = d;
+
+    // Recent workspaces
+    const recentSel = $("recent-select");
+    recentSel.innerHTML = '<option value="">最近工作区...</option>';
+    (d.recent_workspaces || []).forEach((w) => {
+      const opt = document.createElement("option");
+      opt.value = w; opt.textContent = w.split(/[\\/]/).pop() || w;
+      if (w === d.active_workspace) opt.selected = true;
+      recentSel.appendChild(opt);
+    });
+    if (d.active_workspace && !$("inp-workspace").value) $("inp-workspace").value = d.active_workspace;
+
+    // Workspace & Documents
+    const wsInfo = d.workspace_info;
+    if (wsInfo && wsInfo.manifest) {
+      const mf = wsInfo.manifest;
+      const prog = wsInfo.progress;
+      $("inp-game-dir").value = mf.game_dir || $("inp-game-dir").value;
+      $("inp-workspace").value = wsInfo.workspace;
+      $("badge-engine").textContent = mf.adapter_name + " (" + mf.engine_family + ")";
+      $("badge-engine").className = "badge info";
+      $("badge-state").textContent = mf.state;
+      $("badge-state").className = "badge " + (mf.state === "injected" || mf.state === "validated" ? "ok" : "warn");
+      $("ws-adapter-hint").textContent = mf.engine_label || "";
+      $("kpi-docs").textContent = prog.ready_docs + " / " + prog.total_docs;
+      $("kpi-units").textContent = prog.translated_units + " / " + prog.total_units;
+      $("kpi-patches").textContent = String((prog.patch_files || []).length);
+
+      // RPG-only font injection card visibility & state sync
+      const isRpg = mf.engine_family === "rpg";
+      const rpgFontCard = $("card-rpg-font");
+      if (rpgFontCard) {
+        rpgFontCard.style.display = isRpg ? "block" : "none";
+        if (isRpg) {
+          const rf = (mf.adapter_meta && mf.adapter_meta.rpg_font) || null;
+          if (rf && typeof rf === "object" && rpgFontCard.dataset.wsSynced !== wsInfo.workspace) {
+            $("chk-rpg-font-enable").checked = rf.enabled !== false;
+            $("sel-rpg-font").value = rf.preset || "source_han_sans";
+            $("inp-rpg-font-custom").value = rf.custom || "";
+            $("inp-rpg-font-custom").style.display = $("sel-rpg-font").value === "custom" ? "inline-block" : "none";
+            rpgFontCard.dataset.wsSynced = wsInfo.workspace;
+          } else if (!rf && rpgFontCard.dataset.wsSynced !== wsInfo.workspace) {
+            $("chk-rpg-font-enable").checked = true;
+            $("sel-rpg-font").value = "source_han_sans";
+            $("inp-rpg-font-custom").value = "";
+            $("inp-rpg-font-custom").style.display = "none";
+            rpgFontCard.dataset.wsSynced = wsInfo.workspace;
+          }
+          const selText = $("sel-rpg-font").options[$("sel-rpg-font").selectedIndex]?.text || "思源黑体";
+          $("rpg-font-badge").textContent = $("chk-rpg-font-enable").checked ? ("已选：" + selText.split("（")[0]) : "已关闭";
+        }
+      }
+
+      const docs = wsInfo.documents || [];
+      const validIds = new Set(docs.map((x) => x.doc_id));
+      const curWsKey = wsInfo.workspace || d.active_workspace || "";
+      if (docSelectionLoadedWs !== curWsKey) {
+        const savedDocs = (d.ui_prefs && Array.isArray(d.ui_prefs.selected_doc_ids)) ? d.ui_prefs.selected_doc_ids : null;
+        if (savedDocs !== null) {
+          selectedDocIds = new Set(savedDocs.filter((id) => validIds.has(id)));
+        } else {
+          selectedDocIds = new Set(docs.map((doc) => doc.doc_id));
+        }
+        docSelectionLoadedWs = curWsKey;
+      } else {
+        selectedDocIds = new Set([...selectedDocIds].filter((id) => validIds.has(id)));
+      }
+
+      $("docs-summary").textContent = "共 " + prog.total_docs + " 份文档 / " + prog.total_units + " 条";
+      const listEl = $("doc-list");
+      listEl.innerHTML = "";
+      docs.forEach((doc) => {
+        const div = document.createElement("div");
+        div.className = "subcard";
+        div.style.flexDirection = "row";
+        div.style.alignItems = "center";
+        div.style.justifyContent = "space-between";
+        div.style.padding = "8px 12px";
+        const done = doc.translated_exists && doc.translated_units >= doc.unit_count;
+        const checked = selectedDocIds.has(doc.doc_id) ? "checked" : "";
+        div.innerHTML =
+          '<label class="chk" style="flex:1;min-width:0;">' +
+          '<input type="checkbox" class="doc-chk" data-id="' + esc(doc.doc_id) + '" ' + checked + ' />' +
+          '<div style="min-width:0;"><div class="mono">' + esc(doc.rel_txt_path) + '</div>' +
+          '<div class="muted-sm">' + esc(doc.doc_kind) + ' · ' + doc.translated_units + '/' + doc.unit_count + ' 条</div></div></label>' +
+          '<span class="badge ' + (done ? 'ok' : (doc.translated_exists ? 'warn' : '')) + '">' +
+          (done ? '已译' : (doc.translated_exists ? '部分' : '待译')) + '</span>';
+        listEl.appendChild(div);
+      });
+      listEl.querySelectorAll(".doc-chk").forEach((el) => el.addEventListener("change", () => {
+        if (el.checked) selectedDocIds.add(el.dataset.id); else selectedDocIds.delete(el.dataset.id);
+        updateSelectedScopeBadges();
+        updateRunButtonLabel();
+        saveUiPrefsSilent(true);
+      }));
+
+      // Pilot preview & approval
+      const pilot = wsInfo.pilot_exemplar;
+      const pState = d.bg_job || wsInfo.pipeline_state;
+      const pilotHasContent = !!(pilot && (pilot.exemplar_text || pilot.pilot_target_block));
+      const awaiting = (pState && (pState.status === "awaiting_pilot_approval" || pState.state === "awaiting_pilot_approval" || (pState.awaiting_pilot_approval && pilotHasContent)));
+      $("btn-approve-pilot").style.display = (awaiting || (pilotHasContent && !pilot.approved)) ? "inline-flex" : "none";
+      if (pilot && pilot.exemplar_text) {
+        $("pilot-preview-wrap").style.display = "flex";
+        $("pilot-preview-box").textContent = pilot.exemplar_text;
+      } else $("pilot-preview-wrap").style.display = "none";
+
+      const pr = wsInfo.proofread_report;
+      if (pr) {
+        $("proofread-box").style.display = "block";
+        $("proofread-box").textContent = "【最近校对报告 " + (pr.updated_at || "") + "】主力挑刺 " + pr.total_flagged + " 条 | 领航采纳 " + pr.total_applied + " 条 | 驳回 " + pr.total_rejected + " 条";
+      } else $("proofread-box").style.display = "none";
+    } else {
+      $("badge-engine").textContent = "未加载"; $("badge-engine").className = "badge";
+      $("badge-state").textContent = "—"; $("badge-state").className = "badge";
+    }
+
+    $("backup-count").textContent = (d.backups || []).length + " 个备份";
+
+    const pState = d.bg_job || (wsInfo && wsInfo.pipeline_state);
+    if (pState) {
+      const st = pState.status || pState.state || pState.phase || "空闲";
+      $("pipe-phase-badge").textContent = st;
+      $("pipe-phase-badge").className = "badge " + (st === "done" || st === "injected" ? "ok" : (st === "circuit_broken" || st === "error" ? "err" : "warn"));
+      $("pipeline-status-box").textContent = pState.message || pState.detail || "";
+      updatePipelineProgress(pState, d.matrix_counts);
+      if (d.bg_job && d.bg_job.status === "running" && d.active_workspace && !pollTimer) {
+        startPoll(d.active_workspace);
+      }
+    } else {
+      updatePipelineProgress(null, null);
+    }
+
+    // API Profiles (Per-Step Dropdowns + Cards)
+    const apiBundle = d.api_profiles || { profiles: [], default_main_id: "", default_lead_id: "" };
+    const profiles = apiBundle.profiles || [];
+    const savedSm = (d.ui_prefs && d.ui_prefs.stage_models) || {};
+    const validApiIds = new Set(profiles.map((p) => p.id));
+    const pickValid = (curVal, savedVal, fallbackVal) => {
+      if (curVal && validApiIds.has(curVal)) return curVal;
+      if (savedVal && validApiIds.has(savedVal)) return savedVal;
+      if (fallbackVal && validApiIds.has(fallbackVal)) return fallbackVal;
+      return "";
+    };
+    const formatApiOpt = (p) => p.name + (p.reasoning_effort ? (" [" + p.reasoning_effort + "]") : "") + " · " + p.model;
+    const fillStageSelect = (selEl, selectedVal, emptyLabel, leadFirst) => {
+      if (!selEl) return;
+      selEl.innerHTML = "";
+      if (emptyLabel) {
+        const emp = document.createElement("option");
+        emp.value = "";
+        emp.textContent = emptyLabel;
+        if (!selectedVal) emp.selected = true;
+        selEl.appendChild(emp);
+      } else if (!profiles.length) {
+        selEl.innerHTML = '<option value="">请先在「API 与工具」中新增</option>';
+        return;
+      }
+      const ordered = leadFirst
+        ? [...profiles].sort((a, b) => (((b.roles || []).includes("lead") ? 1 : 0) - ((a.roles || []).includes("lead") ? 1 : 0)))
+        : profiles;
+      ordered.forEach((p) => {
+        const o = document.createElement("option");
+        o.value = p.id;
+        o.textContent = formatApiOpt(p);
+        if (p.id === selectedVal) o.selected = true;
+        selEl.appendChild(o);
+      });
+    };
+
+    const selLead = $("sel-lead-api");
+    const selDb = $("sel-db-api");
+    const selPilot = $("sel-pilot-api");
+    const selMain = $("sel-main-api");
+    const selCritique = $("sel-critique-api");
+    const selReview = $("sel-review-api");
+
+    const curLead = pickValid(selLead.value, savedSm.lead_api_id, apiBundle.default_lead_id);
+    const curMain = pickValid(selMain.value, savedSm.main_api_id, apiBundle.default_main_id);
+    const curDb = pickValid(selDb.value, savedSm.db_api_id, curMain);
+    const curPilot = pickValid(selPilot.value, savedSm.pilot_api_id, curLead);
+    const curCritique = pickValid(selCritique.value, savedSm.critique_api_id, curMain);
+    const curReview = pickValid(selReview.value, savedSm.review_api_id, curLead || curMain);
+
+    fillStageSelect(selLead, curLead, "（跟随剧情主力）", true);
+    fillStageSelect(selDb, curDb, "（跟随剧情主力）", false);
+    fillStageSelect(selPilot, curPilot, "（跟随 Step 1 领航）", true);
+    fillStageSelect(selMain, curMain, "", false);
+    fillStageSelect(selCritique, curCritique, "（跟随剧情主力）", false);
+    fillStageSelect(selReview, curReview, "（跟随 Step 1 领航）", false);
+
+    const apiListEl = $("api-list");
+    apiListEl.innerHTML = profiles.length ? "" : '<div class="muted">暂无 API 节点，点击右上角「+ 新增」或「从翻译助手导入」。</div>';
+    profiles.forEach((p) => {
+      const roles = p.roles || ["main"];
+      const div = document.createElement("div");
+      div.className = "subcard";
+      const badges =
+        (roles.includes("lead") ? '<span class="badge info">领航</span> ' : '') +
+        (roles.includes("main") ? '<span class="badge">主力</span> ' : '') +
+        (p.id === apiBundle.default_main_id ? '<span class="badge ok">默认主力</span> ' : '') +
+        (p.id === apiBundle.default_lead_id ? '<span class="badge warn">默认领航</span>' : '');
+      div.innerHTML =
+        '<div class="card-head">' +
+          '<div class="row"><strong>' + esc(p.name) + '</strong> ' + badges + '</div>' +
+          '<div class="row">' +
+            '<button class="btn btn-sm api-test" data-id="' + esc(p.id) + '">测试</button>' +
+            '<button class="btn btn-sm api-edit" data-id="' + esc(p.id) + '">编辑</button>' +
+            '<button class="btn btn-sm btn-danger-outline api-del" data-id="' + esc(p.id) + '">删除</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="muted-sm mono">' + esc(p.model) + ' · ' + esc(p.base_url) + ' · 超时 ' + (p.timeout_sec || 120) + 's' + (p.reasoning_effort ? (' · 思维 ' + esc(p.reasoning_effort)) : '') + '</div>';
+      apiListEl.appendChild(div);
+    });
+    apiListEl.querySelectorAll(".api-test").forEach((b) => b.addEventListener("click", async () => {
+      showToast("正在测试连通性（最长 15 秒）...");
+      try {
+        const r = await callTool("app_api_profiles", { action: "test", id: b.dataset.id });
+        showToast(r.message || (r.ok ? "连接成功" : "连接失败"), 3500);
+      } catch (e) { showToast("测试失败: " + e.message, 4000); }
+    }));
+    apiListEl.querySelectorAll(".api-edit").forEach((b) => b.addEventListener("click", () => {
+      const p = profiles.find((x) => x.id === b.dataset.id);
+      if (p) openApiModal(p);
+    }));
+    apiListEl.querySelectorAll(".api-del").forEach((b) => b.addEventListener("click", async () => {
+      await callTool("app_api_profiles", { action: "delete", id: b.dataset.id });
+      await refresh();
+      showToast("已删除 API 节点");
+    }));
+
+    // Style Guides (Tab 3 Picker + Tab 4 Dual-Column Library)
+    const sg = d.style_guides || { global_guides: [], work_guides: [] };
+    const gList = sg.global_guides || [];
+    const wList = sg.work_guides || [];
+
+    const curWsKey = String(d.active_workspace || "").toLowerCase();
+    const uiPrefs = d.ui_prefs || {};
+    if (uiPrefsAppliedWs !== curWsKey) {
+      uiPrefsAppliedWs = curWsKey;
+      const savedGids = Array.isArray(uiPrefs.global_guide_ids) ? uiPrefs.global_guide_ids : [];
+      const validGidSet = new Set(gList.map((g) => g.id));
+      const restored = savedGids.filter((id) => validGidSet.has(id));
+      selectedGlobalGuideIds = new Set(restored);
+      if (uiPrefs.concurrency) applyConcurrencyButtons(uiPrefs.concurrency);
+    }
+    if (selectedGlobalGuideIds.size === 0) gList.forEach((g) => { if (g.is_default) selectedGlobalGuideIds.add(g.id); });
+
+    // Tab 3: Selectable Global Guide Cards (Translate-Helper Agent tab style)
+    const gPick = $("global-guides-pick");
+    gPick.innerHTML = gList.length ? "" : '<div class="muted">暂无全局规范，可在「规范与词库」中新增或从翻译助手导入。</div>';
+    gList.forEach((g) => {
+      const isSel = selectedGlobalGuideIds.has(g.id);
+      const glCnt = Array.isArray(g.glossary) ? g.glossary.length : 0;
+      const card = document.createElement("label");
+      card.className = "select-card" + (isSel ? " selected" : "");
+      card.innerHTML =
+        '<input type="checkbox" class="gg-chk" data-id="' + esc(g.id) + '" ' + (isSel ? "checked" : "") + ' />' +
+        '<div style="flex:1;min-width:0;">' +
+          '<div class="row"><strong>' + esc(g.name) + '</strong>' +
+          (glCnt > 0 ? '<span class="badge ok">通用词库 ' + glCnt + '</span>' : '') +
+          '<span class="badge">' + (g.content || "").length + ' 字</span></div>' +
+          '<div class="muted-sm" style="margin-top:2px;">' + esc(g.summary || (g.content || "").slice(0, 72)) + '</div>' +
+        '</div>';
+      gPick.appendChild(card);
+    });
+    gPick.querySelectorAll(".gg-chk").forEach((el) => el.addEventListener("change", () => {
+      if (el.checked) selectedGlobalGuideIds.add(el.dataset.id); else selectedGlobalGuideIds.delete(el.dataset.id);
+      el.closest(".select-card").classList.toggle("selected", el.checked);
+      updateSelectedScopeBadges();
+      saveUiPrefsSilent();
+    }));
+
+    // Tab 3: Work Guide Dropdown (auto-bind saved preference or matching workspace guide)
+    const selWork = $("sel-work-guide");
+    const normPath = (p) => String(p || "").replace(/[\\/]+/g, "/").replace(/\/+$/, "").toLowerCase();
+    const curWsNorm = normPath(d.active_workspace || $("inp-workspace").value.trim());
+    let prevWork = selWork.value || (uiPrefs.work_guide_id || "");
+    if (!prevWork && curWsNorm) {
+      const matched = wList.find((w) => w.workspace && normPath(w.workspace) === curWsNorm);
+      if (matched) prevWork = matched.id;
+    }
+    selWork.innerHTML = '<option value="">（无 / 仅使用全局规范）</option>';
+    wList.forEach((w) => {
+      const glCnt = Array.isArray(w.glossary) ? w.glossary.length : 0;
+      const opt = document.createElement("option");
+      opt.value = w.id; opt.textContent = w.name + (glCnt > 0 ? (" (词条 " + glCnt + ")") : (" (" + (w.content || "").length + " 字)"));
+      if (w.id === prevWork) opt.selected = true;
+      selWork.appendChild(opt);
+    });
+    updateRunButtonLabel();
+
+    // Tab 4: Dual-Column Guide Cards
+    function renderGuideCards(containerEl, list, scope) {
+      containerEl.innerHTML = list.length ? "" : '<div class="muted">暂无规范，点击右上角「+ 新增」或顶部「从翻译助手导入」。</div>';
+      list.forEach((g) => {
+        const glCnt = Array.isArray(g.glossary) ? g.glossary.length : 0;
+        const div = document.createElement("div");
+        div.className = "subcard";
+        div.innerHTML =
+          '<div class="card-head">' +
+            '<strong>' + esc(g.name) + '</strong>' +
+            '<div class="row">' +
+              (glCnt > 0 ? '<span class="badge ok">' + (scope === 'global' ? '通用词库 ' : '词条 ') + glCnt + '</span>' : '') +
+              '<span class="badge">' + (g.content || "").length + ' 字</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="muted">' + esc(g.summary || (g.content || "").slice(0, 90)) + '</div>' +
+          '<div class="card-head" style="margin-top:4px;">' +
+            '<span class="muted-sm mono">' + esc(g.id) + '</span>' +
+            '<div class="row">' +
+              '<button class="btn btn-sm g-copy" data-id="' + esc(g.id) + '">复制</button>' +
+              '<button class="btn btn-sm g-edit" data-id="' + esc(g.id) + '">编辑</button>' +
+              '<button class="btn btn-sm btn-danger-outline g-del" data-id="' + esc(g.id) + '">删除</button>' +
+            '</div>' +
+          '</div>';
+        containerEl.appendChild(div);
+      });
+      containerEl.querySelectorAll(".g-copy").forEach((b) => b.addEventListener("click", async () => {
+        const item = list.find((x) => x.id === b.dataset.id);
+        if (!item) return;
+        const parts = [];
+        if ((item.content || "").trim()) parts.push((item.content || "").trim());
+        const gl = Array.isArray(item.glossary) ? item.glossary : [];
+        if (gl.length) {
+          const title = (scope === "global") ? "## 通用词库" : "## 角色表与词库";
+          const rows = ["| 原文 | 译文 | 备注 |", "|---|---|---|"];
+          gl.forEach((t) => {
+            rows.push("| " + (t.src || "") + " | " + (t.dst || "") + " | " + (t.info || "") + " |");
+          });
+          parts.push(title + "\n" + rows.join("\n"));
+        }
+        const text = parts.join("\n\n");
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch (_) {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed"; ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+        }
+        showToast("已复制规范正文" + (gl.length ? (" + " + gl.length + " 条" + (scope === "global" ? "通用词库" : "角色表与词库")) : "") + "（不含数据库词表）", 3200);
+      }));
+      containerEl.querySelectorAll(".g-edit").forEach((b) => b.addEventListener("click", () => {
+        const item = list.find((x) => x.id === b.dataset.id);
+        if (item) openGuideModal(scope, item);
+      }));
+      containerEl.querySelectorAll(".g-del").forEach((b) => b.addEventListener("click", async () => {
+        if (scope === "global") selectedGlobalGuideIds.delete(b.dataset.id);
+        await callTool("app_style_guides", { action: "delete", id: b.dataset.id, scope });
+        await refresh();
+        showToast("已删除规范");
+      }));
+    }
+    renderGuideCards($("global-guides-cards"), gList, "global");
+    renderGuideCards($("work-guides-cards"), wList, "work");
+
+    // Translate-Helper Import Detect Badge
+    const th = d.translate_helper_import || {};
+    $("th-detect-badge").textContent = th.available
+      ? ("全局 " + th.global_guides_count + " / 作品 " + th.work_guides_count + " / API " + th.api_profiles_count)
+      : "未检测到翻译助手数据";
+    $("th-detect-badge").className = "badge " + (th.available ? "ok" : "");
+
+    // Adapters & Tools
+    const toolsEl = $("tools-list");
+    toolsEl.innerHTML = "";
+    (d.adapters || []).forEach((a) => {
+      const div = document.createElement("div");
+      div.className = "subcard";
+      div.style.flexDirection = "row"; div.style.justifyContent = "space-between"; div.style.padding = "7px 12px";
+      div.innerHTML = '<span class="mono">' + esc(a.name) + '</span><span class="badge info">' + esc(a.family) + ' · P' + a.priority + '</span>';
+      toolsEl.appendChild(div);
+    });
+    (d.external_tools || []).forEach((t) => {
+      const div = document.createElement("div");
+      div.className = "subcard";
+      div.style.flexDirection = "row"; div.style.justifyContent = "space-between"; div.style.padding = "7px 12px";
+      div.innerHTML =
+        '<div><div class="mono">' + esc(t.tool_id) + '</div><div class="muted-sm">' + esc(t.resolved_path || t.expected_dir) + '</div></div>' +
+        '<span class="badge ' + (t.installed ? 'ok' : '') + '">' + (t.installed ? '已就绪' : '可选未放') + '</span>';
+      toolsEl.appendChild(div);
+    });
+
+    updateSelectedScopeBadges();
+    updateRunButtonLabel();
+    if (d.active_workspace) loadMatrix();
+  }
+
+  async function refresh() {
+    try {
+      const ws = $("inp-workspace").value.trim() || undefined;
+      renderDashboard(await callTool("app_get_dashboard", { workspace: ws }));
+    } catch (e) { showToast("刷新失败: " + e.message); }
+  }
+
+  // Tabs
+  document.querySelectorAll(".tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".pane").forEach((p) => p.classList.remove("active"));
+      btn.classList.add("active");
+      $("pane-" + btn.dataset.tab).classList.add("active");
+      if (btn.dataset.tab === "translate" && mxLastData) {
+        requestAnimationFrame(() => renderMatrix(mxLastData));
+      }
+    });
+  });
+
+  // Re-layout matrices whenever translate pane becomes visible or changes width
+  if (typeof ResizeObserver !== "undefined") {
+    let lastTranslateW = 0;
+    const ro = new ResizeObserver((entries) => {
+      const w = Math.round((entries[0] && entries[0].contentRect && entries[0].contentRect.width) || 0);
+      if (w > 0 && Math.abs(w - lastTranslateW) >= 40) {
+        lastTranslateW = w;
+        if (mxLastData) renderMatrix(mxLastData);
+      }
+    });
+    const paneTr = $("pane-translate");
+    if (paneTr) ro.observe(paneTr);
+  }
+
+  // Concurrency Segmented Control
+  document.querySelectorAll("#seg-concurrency .seg-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      document.querySelectorAll("#seg-concurrency .seg-btn").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      concurrencyVal = Number(b.dataset.val || 1);
+      saveUiPrefsSilent();
+    });
+  });
+
+  // Tools Collapse Toggle
+  $("btn-toggle-tools").addEventListener("click", () => {
+    const el = $("tools-list");
+    const hidden = el.style.display === "none";
+    el.style.display = hidden ? "flex" : "none";
+    $("btn-toggle-tools").textContent = hidden ? "收起" : "展开";
+  });
+
+  // Modals Triggers
+  $("btn-open-import-modal").addEventListener("click", () => openModal("modal-import"));
+  $("btn-open-import-modal-2").addEventListener("click", () => openModal("modal-import"));
+  $("btn-new-api").addEventListener("click", () => openApiModal(null));
+  $("btn-add-global-guide").addEventListener("click", () => openGuideModal("global", null));
+  $("btn-add-work-guide").addEventListener("click", () => openGuideModal("work", null));
+  $("ed-guide-content").addEventListener("input", () => {
+    $("ed-guide-chars").textContent = ($("ed-guide-content").value || "").length + " 字";
+  });
+  $("btn-toggle-key").addEventListener("click", () => {
+    const inp = $("ed-api-key");
+    const isPwd = inp.type === "password";
+    inp.type = isPwd ? "text" : "password";
+    $("btn-toggle-key").textContent = isPwd ? "隐藏" : "显示";
+  });
+
+  // Save API Node from Modal
+  $("btn-save-api-profile").addEventListener("click", async () => {
+    const roles = [];
+    if ($("ed-role-lead").checked) roles.push("lead");
+    if ($("ed-role-main").checked) roles.push("main");
+    if (!roles.length) roles.push("main");
+    try {
+      await callTool("app_api_profiles", {
+        action: "upsert",
+        profile: {
+          id: $("ed-api-id").value.trim() || editingApiOriginalId || undefined,
+          name: $("ed-api-name").value.trim(),
+          model: $("ed-api-model").value.trim(),
+          base_url: $("ed-api-base").value.trim(),
+          api_key: $("ed-api-key").value.trim(),
+          timeout_sec: Number($("ed-api-timeout").value || 120),
+          temperature: Number($("ed-api-temp").value || 0.2),
+          reasoning_effort: $("ed-api-effort").value || "",
+          roles,
+          set_default_lead: $("ed-def-lead").checked,
+          set_default_main: $("ed-def-main").checked
+        }
+      });
+      closeModal("modal-api");
+      await refresh();
+      showToast("API 节点已保存");
+    } catch (e) { showToast(e.message, 3500); }
+  });
+
+  $("btn-modal-test-api").addEventListener("click", async () => {
+    if (!editingApiOriginalId) return showToast("请先保存节点后再测试连通");
+    showToast("正在测试连通性（最长 15 秒）...");
+    try {
+      const r = await callTool("app_api_profiles", { action: "test", id: editingApiOriginalId });
+      showToast(r.message || (r.ok ? "连接成功" : "连接失败"), 3500);
+    } catch (e) { showToast("测试失败: " + e.message, 4000); }
+  });
+
+  // Modal 2 Sub-tabs & Glossary Event Handlers
+  $("gm-tab-text").addEventListener("click", () => switchGuideModalTab("text"));
+  $("gm-tab-glossary").addEventListener("click", () => switchGuideModalTab("glossary"));
+  $("gm-tab-wsdb").addEventListener("click", () => switchGuideModalTab("wsdb"));
+  $("ed-guide-scope").addEventListener("change", () => {
+    updateGuideGlossaryTabLabel();
+    const hasWs = !!$("inp-workspace").value.trim();
+    $("gm-tab-wsdb").style.display = ($("ed-guide-scope").value === "work" && hasWs) ? "inline-flex" : "none";
+  });
+  $("gl-search").addEventListener("input", () => { glPage = 1; renderGuideGlossaryList(); });
+  $("gl-page-size").addEventListener("change", () => { glPageSize = Number($("gl-page-size").value) || 50; glPage = 1; renderGuideGlossaryList(); });
+  $("btn-gl-prev").addEventListener("click", () => { if (glPage > 1) { glPage--; renderGuideGlossaryList(); } });
+  $("btn-gl-next").addEventListener("click", () => { glPage++; renderGuideGlossaryList(); });
+  $("btn-gl-add").addEventListener("click", () => {
+    const src = $("gl-add-src").value.trim();
+    const dst = $("gl-add-dst").value.trim();
+    const info = $("gl-add-info").value.trim();
+    if (!src) return showToast("请输入原文 (src)");
+    const idx = editingGuideGlossary.findIndex((x) => x.src === src);
+    if (idx >= 0) editingGuideGlossary[idx] = { src, dst, info };
+    else editingGuideGlossary.unshift({ src, dst, info });
+    $("gl-add-src").value = ""; $("gl-add-dst").value = ""; $("gl-add-info").value = "";
+    glPage = 1;
+    renderGuideGlossaryList();
+  });
+  $("btn-clear-glossary").addEventListener("click", () => {
+    editingGuideGlossary = [];
+    glEditingSrc = null;
+    glPage = 1;
+    renderGuideGlossaryList();
+    showToast("已清空当前词库（点击保存规范生效）");
+  });
+  $("btn-gl-batch-import").addEventListener("click", async () => {
+    const raw = $("gl-batch-text").value.trim();
+    if (!raw) return showToast("请先粘贴要导入的词库内容");
+    try {
+      const r = await callTool("app_style_guides", { action: "parse_glossary", raw_text: raw, format: $("gl-batch-fmt").value });
+      const incoming = r.entries || [];
+      if (!incoming.length) return showToast("未解析到任何有效词条");
+      const map = new Map(editingGuideGlossary.map((x) => [x.src, x]));
+      incoming.forEach((it) => map.set(it.src, it));
+      editingGuideGlossary = Array.from(map.values());
+      $("gl-batch-text").value = "";
+      glPage = 1;
+      renderGuideGlossaryList();
+      showToast("已合并导入 " + incoming.length + " 条词条（共 " + editingGuideGlossary.length + " 条，记得点保存规范）", 3500);
+    } catch (e) { showToast("导入解析失败: " + e.message, 4000); }
+  });
+
+  let wsdbSearchTimer = null;
+  $("wsdb-search").addEventListener("input", () => {
+    clearTimeout(wsdbSearchTimer);
+    wsdbSearchTimer = setTimeout(() => { wsdbPage = 1; loadWsDbGlossary(); }, 220);
+  });
+  $("wsdb-cat").addEventListener("change", () => { wsdbPage = 1; loadWsDbGlossary(); });
+  $("wsdb-untr").addEventListener("change", () => { wsdbPage = 1; loadWsDbGlossary(); });
+  $("wsdb-page-size").addEventListener("change", () => { wsdbPageSize = Number($("wsdb-page-size").value) || 50; wsdbPage = 1; loadWsDbGlossary(); });
+  $("btn-wsdb-prev").addEventListener("click", () => { if (wsdbPage > 1) { wsdbPage--; loadWsDbGlossary(); } });
+  $("btn-wsdb-next").addEventListener("click", () => { if (wsdbPage < wsdbTotalPages) { wsdbPage++; loadWsDbGlossary(); } });
+  $("btn-wsdb-batch-import").addEventListener("click", async () => {
+    const raw = $("wsdb-batch-text").value.trim();
+    if (!raw) return showToast("请先粘贴要导入覆盖的词条内容");
+    try {
+      const r = await callTool("app_workspace_glossary", {
+        action: "batch_import",
+        workspace: $("inp-workspace").value.trim(),
+        raw_text: raw,
+        format: $("wsdb-batch-fmt").value
+      });
+      $("wsdb-batch-text").value = "";
+      wsdbPage = 1;
+      await loadWsDbGlossary();
+      showToast(r.message || "数据库词表批量导入完成", 4000);
+    } catch (e) { showToast("批量导入失败: " + e.message, 4000); }
+  });
+
+  $("btn-export-wsdb").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先载入工作区");
+    try {
+      const r = await callTool("app_workspace_glossary", { action: "export", workspace: ws });
+      showToast(r.message || ("已导出至 " + r.path), 4000);
+      try { await callTool("app_open_folder", { workspace: ws, subdir: "02_extracted" }); } catch (_) {}
+    } catch (e) { showToast("导出失败: " + e.message, 4000); }
+  });
+
+  // View Lead Raw Archive Modal
+  $("btn-view-raw-archive").addEventListener("click", async () => {
+    if (!editingGuideId) return;
+    try {
+      const r = await callTool("app_style_guides", {
+        action: "read_raw_archive",
+        id: editingGuideId,
+        scope: $("ed-guide-scope").value
+      });
+      $("raw-archive-path").value = r.path || editingGuideRawArchivePath;
+      $("raw-archive-text").value = r.content || "";
+      $("raw-archive-chars").textContent = (r.chars || (r.content || "").length) + " 字";
+      openModal("modal-raw-archive");
+    } catch (e) { showToast("读取原始留档失败: " + e.message, 4000); }
+  });
+  $("raw-archive-text").addEventListener("input", () => {
+    $("raw-archive-chars").textContent = ($("raw-archive-text").value || "").length + " 字";
+  });
+  $("btn-copy-raw-text").addEventListener("click", async () => {
+    const t = $("raw-archive-text").value;
+    if (!t) return;
+    try {
+      await navigator.clipboard.writeText(t);
+      showToast("已复制原始规范全文");
+    } catch (_) {
+      $("raw-archive-text").select();
+      document.execCommand("copy");
+      showToast("已复制原始规范全文");
+    }
+  });
+  $("btn-reimport-raw-archive").addEventListener("click", async () => {
+    if (!editingGuideId) return;
+    const rawText = $("raw-archive-text").value.trim();
+    if (!rawText) return showToast("规范内容不能为空");
+    const btn = $("btn-reimport-raw-archive");
+    btn.disabled = true;
+    try {
+      const r = await callTool("app_style_guides", {
+        action: "reimport_raw_archive",
+        id: editingGuideId,
+        scope: $("ed-guide-scope").value,
+        workspace: $("inp-workspace").value.trim(),
+        raw_text: rawText,
+        overwrite_db: $("chk-raw-overwrite-db").checked
+      });
+      if (r.guide) {
+        $("ed-guide-content").value = r.guide.content || "";
+        $("ed-guide-chars").textContent = ($("ed-guide-content").value || "").length + " 字";
+        editingGuideGlossary = Array.isArray(r.guide.glossary) ? r.guide.glossary.slice() : [];
+        updateGuideGlossaryTabLabel();
+        renderGuideGlossaryList();
+      }
+      closeModal("modal-raw-archive");
+      await refresh();
+      showToast(`已导入并覆盖（同步数据库 ${r.db_updated || 0} 条，作品词库 ${r.guide_count || 0} 条）`, 4500);
+    } catch (e) {
+      showToast("导入覆盖失败: " + e.message, 4500);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("btn-copy-raw-path").addEventListener("click", async () => {
+    const p = $("raw-archive-path").value;
+    if (!p) return;
+    try {
+      await navigator.clipboard.writeText(p);
+      showToast("已复制留档文件路径");
+    } catch (_) {
+      $("raw-archive-path").select();
+      document.execCommand("copy");
+      showToast("已复制留档文件路径");
+    }
+  });
+  $("btn-open-raw-dir").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先指定工作区");
+    try { await callTool("app_open_folder", { workspace: ws, subdir: "02_extracted" }); }
+    catch (e) { showToast(e.message); }
+  });
+
+  // Save Style Guide from Modal
+  $("btn-save-guide").addEventListener("click", async () => {
+    const name = $("ed-guide-name").value.trim();
+    const content = $("ed-guide-content").value.trim();
+    if (!name || !content) return showToast("请填写规范名称与正文内容");
+    try {
+      await callTool("app_style_guides", {
+        action: "upsert",
+        guide: {
+          id: editingGuideId || undefined,
+          name,
+          scope: $("ed-guide-scope").value,
+          summary: $("ed-guide-summary").value.trim(),
+          workspace: $("inp-workspace").value.trim(),
+          content,
+          glossary: editingGuideGlossary
+        }
+      });
+      closeModal("modal-guide");
+      await refresh();
+      showToast("翻译规范与词库已保存");
+    } catch (e) { showToast(e.message, 3500); }
+  });
+
+  // Selective Import from Modal
+  $("btn-do-import").addEventListener("click", async () => {
+    const impGuides = $("chk-imp-guides").checked;
+    const impApis = $("chk-imp-apis").checked;
+    if (!impGuides && !impApis) return showToast("请至少勾选一项要导入的内容");
+    try {
+      const r = await callTool("app_import_translate_helper", {
+        action: "import",
+        import_guides: impGuides,
+        import_apis: impApis,
+        workspace: $("inp-workspace").value.trim() || undefined
+      });
+      closeModal("modal-import");
+      if (r.dashboard) renderDashboard(r.dashboard);
+      showToast("导入完成：全局 " + r.imported_global_guides + " / 作品 " + r.imported_work_guides + " / 词条 " + (r.imported_glossary_terms || 0) + " / API " + r.imported_apis, 4000);
+    } catch (e) { showToast("导入失败: " + e.message, 4000); }
+  });
+
+  // Folder Pickers
+  $("btn-pick-game").addEventListener("click", async () => {
+    try {
+      const r = await callTool("app_pick_folder", { title: "选择游戏根目录（只读）", initial_dir: $("inp-game-dir").value.trim() });
+      if (!r.canceled && r.path) {
+        $("inp-game-dir").value = r.path;
+        if (!$("inp-workspace").value.trim()) $("inp-workspace").value = r.path + "_gameloc_ws";
+        showToast("已选择游戏目录");
+      }
+    } catch (e) { showToast("目录选择失败: " + e.message, 3500); }
+  });
+  $("btn-pick-ws").addEventListener("click", async () => {
+    try {
+      const r = await callTool("app_pick_folder", { title: "选择本地化工作区目录", initial_dir: $("inp-workspace").value.trim() });
+      if (!r.canceled && r.path) { $("inp-workspace").value = r.path; showToast("已选择工作区目录"); }
+    } catch (e) { showToast("目录选择失败: " + e.message, 3500); }
+  });
+
+  $("recent-select").addEventListener("change", async (e) => {
+    if (!e.target.value) return;
+    $("inp-workspace").value = e.target.value;
+    selectedDocIds.clear();
+    docSelectionLoadedWs = null;
+    renderDashboard(await callTool("app_select_workspace", { workspace: e.target.value }));
+    showToast("已切换工作区");
+  });
+  $("btn-refresh").addEventListener("click", refresh);
+  $("btn-load-ws").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先输入或选择工作区目录");
+    selectedDocIds.clear();
+    docSelectionLoadedWs = null;
+    renderDashboard(await callTool("app_select_workspace", { workspace: ws }));
+    showToast("工作区已载入");
+  });
+
+  // Workbench Actions
+  $("btn-detect").addEventListener("click", async () => {
+    const gameDir = $("inp-game-dir").value.trim();
+    if (!gameDir) return showToast("请先选择游戏目录");
+    try {
+      const r = await callTool("app_detect_game", { game_dir: gameDir });
+      if (r.ok && r.best) {
+        $("detect-box").textContent = "命中: " + r.best.adapter_name + " (" + r.best.engine_family + ") — " + r.best.engine_label + " [置信度 " + r.best.confidence + ", 编码 " + r.best.encoding + "]";
+        showToast("探测成功：" + r.best.adapter_name);
+      } else { $("detect-box").textContent = r.error || "未识别到引擎"; showToast("未识别到引擎"); }
+    } catch (e) { showToast(e.message); }
+  });
+  $("btn-extract").addEventListener("click", async () => {
+    const gameDir = $("inp-game-dir").value.trim();
+    const ws = $("inp-workspace").value.trim();
+    if (!gameDir || !ws) return showToast("请选择游戏目录和工作区目录");
+    showToast("正在提取，请稍候...");
+    try {
+      const r = await callTool("app_extract_game", { game_dir: gameDir, workspace: ws, merge_h: $("chk-merge-h").checked, clean_ruby: $("chk-clean-ruby").checked });
+      selectedDocIds.clear();
+      docSelectionLoadedWs = null;
+      if (r.dashboard) renderDashboard(r.dashboard);
+      showToast("提取完成：" + (r.stats ? r.stats.total_units : 0) + " 条");
+    } catch (e) { showToast("提取失败: " + e.message, 4000); }
+  });
+  $("btn-validate").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先指定工作区");
+    try {
+      const r = await callTool("app_validate_workspace", { workspace: ws });
+      if (r.dashboard) renderDashboard(r.dashboard);
+      const box = $("validate-issues");
+      if (r.ok) { box.style.display = "none"; showToast("校验通过（0 错误）"); }
+      else {
+        box.textContent = (r.report && r.report.issues || []).slice(0, 30).map((i) => "[" + i.code + "] " + i.rel_path + (i.uid ? " [#" + i.uid + "]" : "") + ": " + i.message).join("\n");
+        box.style.display = "block";
+        showToast("校验失败，已拦截回封", 3500);
+      }
+    } catch (e) { showToast(e.message); }
+  });
+  let injectPollTimer = null;
+  async function runInjectPatch(partial) {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先指定工作区");
+    const btnFull = $("btn-inject");
+    const btnMin = $("btn-inject-minimal");
+    const progEl = $("inject-progress-text");
+    btnFull.disabled = true;
+    if (btnMin) btnMin.disabled = true;
+    progEl.textContent = partial ? "回封进度：正在校验已译文档（最小补丁模式）..." : "回封进度：正在校验译文完整性...";
+    try {
+      const injectArgs = { workspace: ws, background: true, partial: !!partial };
+      const rpgFontCard = $("card-rpg-font");
+      if (rpgFontCard && rpgFontCard.style.display !== "none") {
+        injectArgs.rpg_font_enable = $("chk-rpg-font-enable").checked;
+        injectArgs.rpg_font_preset = $("sel-rpg-font").value || "source_han_sans";
+        injectArgs.rpg_font_custom = ($("inp-rpg-font-custom").value || "").trim();
+      }
+      await callTool("app_inject_patch", injectArgs);
+      if (injectPollTimer) clearInterval(injectPollTimer);
+      injectPollTimer = setInterval(async () => {
+        try {
+          const st = await callTool("app_inject_patch", { action: "status", workspace: ws });
+          const ij = st && st.inject_job;
+          if (!ij) return;
+          if (ij.status === "running") {
+            progEl.textContent = ij.total > 0 ? ("回封进度：" + ij.done + " / " + ij.total) : (ij.detail || "正在校验...");
+          } else {
+            clearInterval(injectPollTimer);
+            injectPollTimer = null;
+            btnFull.disabled = false;
+            if (btnMin) btnMin.disabled = false;
+            await refresh();
+            if (ij.status === "done") {
+              $("validate-issues").style.display = "none";
+              progEl.textContent = ij.detail || ("已回封：" + ij.done + " / " + ij.total);
+              showToast((ij.partial ? "最小补丁回封成功，产出 " : "回封成功，产出 ") + ij.done + " 个文件");
+            } else {
+              progEl.textContent = "回封拦截：" + (ij.error || "校验未通过");
+              $("validate-issues").textContent = (ij.error || "") + "\n" + ((ij.report && ij.report.issues) || []).slice(0, 20).map((i) => "[" + i.code + "] " + i.rel_path + (i.uid ? " [#" + i.uid + "]" : "") + ": " + i.message).join("\n");
+              $("validate-issues").style.display = "block";
+              showToast("触发熔断拦截", 3500);
+            }
+          }
+        } catch (_) {}
+      }, 350);
+    } catch (e) {
+      btnFull.disabled = false;
+      if (btnMin) btnMin.disabled = false;
+      progEl.textContent = "回封失败：" + e.message;
+      showToast(e.message, 4000);
+    }
+  }
+  $("btn-inject").addEventListener("click", () => runInjectPatch(false));
+  $("btn-inject-minimal").addEventListener("click", () => runInjectPatch(true));
+
+  async function openSub(subdir) {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先指定工作区");
+    try { await callTool("app_open_folder", { workspace: ws, subdir }); } catch (e) { showToast(e.message); }
+  }
+  $("btn-open-to-tr").addEventListener("click", () => openSub("03_to_translate"));
+  $("btn-open-tr").addEventListener("click", () => openSub("04_translated"));
+  $("btn-open-patch").addEventListener("click", () => openSub("05_patch_output"));
+
+  $("btn-deploy-dry").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先指定工作区");
+    try {
+      const r = await callTool("app_deploy_patch", { workspace: ws, dry_run: true });
+      $("deploy-log").textContent = "[预演] 将部署 " + r.deployed_files.length + " 个文件（覆盖备份 " + r.backed_up_files.length + "，新增 " + r.added_files.length + "）-> " + r.target_game_dir;
+    } catch (e) { showToast(e.message); }
+  });
+  $("btn-deploy").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先指定工作区");
+    try {
+      const r = await callTool("app_deploy_patch", { workspace: ws, dry_run: false });
+      if (r.dashboard) renderDashboard(r.dashboard);
+      $("deploy-log").textContent = "[已部署] 备份 ID: " + r.backup_id;
+      showToast("已备份并部署补丁");
+    } catch (e) { showToast(e.message, 3500); }
+  });
+  $("sel-rpg-font").addEventListener("change", () => {
+    const isCustom = $("sel-rpg-font").value === "custom";
+    $("inp-rpg-font-custom").style.display = isCustom ? "inline-block" : "none";
+    const selText = $("sel-rpg-font").options[$("sel-rpg-font").selectedIndex]?.text || "思源黑体";
+    $("rpg-font-badge").textContent = $("chk-rpg-font-enable").checked ? ("已选：" + selText.split("（")[0]) : "已关闭";
+  });
+  $("chk-rpg-font-enable").addEventListener("change", () => {
+    const selText = $("sel-rpg-font").options[$("sel-rpg-font").selectedIndex]?.text || "思源黑体";
+    $("rpg-font-badge").textContent = $("chk-rpg-font-enable").checked ? ("已选：" + selText.split("（")[0]) : "已关闭";
+  });
+  $("btn-inject-font").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先指定工作区");
+    const enabled = $("chk-rpg-font-enable").checked;
+    const preset = $("sel-rpg-font").value || "source_han_sans";
+    const custom = ($("inp-rpg-font-custom").value || "").trim();
+    if (enabled && preset === "custom" && !custom) {
+      return showToast("请输入自定义字体名");
+    }
+    const btn = $("btn-inject-font");
+    btn.disabled = true;
+    try {
+      const r = await callTool("app_inject_patch", {
+        action: "font_only",
+        workspace: ws,
+        rpg_font_enable: enabled,
+        rpg_font_preset: preset,
+        rpg_font_custom: custom,
+      });
+      if (r && r.ok) {
+        if (r.dashboard) renderDashboard(r.dashboard);
+        $("rpg-font-log").textContent = enabled
+          ? ("[已注入] " + (r.label || preset) + " -> " + r.output_path + "（请点击上方「备份并部署」生效）")
+          : ("[已移除字体补丁] -> " + r.output_path + "（请点击上方「备份并部署」生效）");
+        showToast(enabled ? ("字体补丁已注入：" + (r.label || preset)) : "已移除字体补丁");
+      } else {
+        $("rpg-font-log").textContent = "[失败] " + ((r && r.error) || "字体注入失败");
+        showToast((r && r.error) || "字体注入失败", 3500);
+      }
+    } catch (e) {
+      $("rpg-font-log").textContent = "[失败] " + e.message;
+      showToast(e.message, 4000);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("btn-rollback").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先指定工作区");
+    try {
+      const r = await callTool("app_rollback_patch", { workspace: ws });
+      if (r.dashboard) renderDashboard(r.dashboard);
+      $("deploy-log").textContent = "[已回滚] 备份 ID: " + r.backup_id + "（恢复 " + r.restored_files.length + "，清理 " + r.removed_files.length + "）";
+      showToast("已一键回滚原文件");
+    } catch (e) { showToast(e.message, 3500); }
+  });
+
+  // Document Selection Shortcuts
+  function setDocSelection(predicate) {
+    const docs = (dashboard && dashboard.workspace_info && dashboard.workspace_info.documents) || [];
+    selectedDocIds = new Set(docs.filter(predicate).map((d) => d.doc_id));
+    document.querySelectorAll(".doc-chk").forEach((el) => { el.checked = selectedDocIds.has(el.dataset.id); });
+    updateSelectedScopeBadges();
+    updateRunButtonLabel();
+    saveUiPrefsSilent(true);
+    if (dashboard && dashboard.active_workspace) loadMatrix();
+  }
+  $("btn-sel-all").addEventListener("click", () => setDocSelection(() => true));
+  $("btn-sel-none").addEventListener("click", () => setDocSelection(() => false));
+  $("btn-sel-db").addEventListener("click", () => setDocSelection((d) => d.doc_kind === "database"));
+  $("btn-sel-scripts").addEventListener("click", () => setDocSelection((d) => d.doc_kind !== "database"));
+
+  // Auto-Extract Work Style Guide
+  $("btn-auto-extract-guide").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先载入已提取的工作区");
+    const btn = $("btn-auto-extract-guide");
+    btn.disabled = true;
+    setGuideExtractStatus("running", "进行中…");
+    showToast("领航模型正在抽样提炼作品规范（不会覆盖全局规范）...");
+    try {
+      const r = await callTool("app_style_guides", {
+        action: "auto_extract",
+        workspace: ws,
+        lead_api_id: $("sel-lead-api").value || $("sel-main-api").value,
+        global_guide_ids: [...selectedGlobalGuideIds]
+      });
+      await refresh();
+      if (r.guide && r.guide.id) $("sel-work-guide").value = r.guide.id;
+      const ss = r.split_summary;
+      setGuideExtractStatus("done", ss ? ("已完成 (库 " + ss.db_updated + " / 表 " + ss.guide_count + ")") : "已完成");
+      showToast(ss ? ("作品规范提炼完成：回填数据库 " + ss.db_updated + " 条，写入角色表 " + ss.guide_count + " 条，原始文本已留档") : "作品规范提炼完成！", 4500);
+    } catch (e) {
+      setGuideExtractStatus("err", "提炼失败");
+      showToast("提炼失败: " + e.message, 4000);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Phase 5.5 / 5.7: Multi-Container 5-Color Flywheel Chunk Matrix & Modals
+  let mxDbOnlyAbnormal = false;
+  let mxOnlyAbnormal = false;
+  let mxMapsOnlyAbnormal = false;
+  let mxSmallOnlyAbnormal = false;
+  let mxLastData = null;
+  let mxActiveChunkKey = "";
+
+  async function loadMatrix() {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return;
+    try {
+      const mapsSel = $("mx-maps-doc-select");
+      const r = await callTool("app_flywheel_matrix", {
+        action: "get_matrix",
+        workspace: ws,
+        doc_id: $("mx-doc-select").value || undefined,
+        show_all: $("mx-show-all").checked,
+        only_abnormal: mxOnlyAbnormal,
+        maps_doc_id: mapsSel ? (mapsSel.value || undefined) : undefined,
+        maps_only_abnormal: mxMapsOnlyAbnormal,
+        db_only_abnormal: mxDbOnlyAbnormal,
+        small_only_abnormal: mxSmallOnlyAbnormal
+      });
+      mxLastData = r;
+      renderMatrix(r);
+    } catch (_) {}
+  }
+
+  function renderMatrixCells(gridEl, chunks, emptyMsg) {
+    if (!chunks || !chunks.length) {
+      gridEl.innerHTML = '<div class="muted" style="text-align:center;padding:10px 0;">' + esc(emptyMsg) + '</div>';
+      return;
+    }
+    const prevScrollTop = gridEl.scrollTop;
+    const frag = document.createDocumentFragment();
+    // Responsive cells per row (multiple of 5 so 5-cell groups stay aligned and fill container width)
+    const gridW = gridEl.clientWidth || (gridEl.parentElement && gridEl.parentElement.clientWidth) || 560;
+    const availW = Math.max(230, gridW - 72);
+    const groupsPerRow = Math.max(2, Math.floor((availW + 10) / 116));
+    const perRow = groupsPerRow * 5;
+    for (let i = 0; i < chunks.length; i += perRow) {
+      const rowSlice = chunks.slice(i, i + perRow);
+      const rowEl = document.createElement("div");
+      rowEl.className = "mx-row";
+      const idxEl = document.createElement("div");
+      idxEl.className = "mx-row-idx";
+      idxEl.textContent = String(i + 1).padStart(2, "0");
+      rowEl.appendChild(idxEl);
+
+      const groupsEl = document.createElement("div");
+      groupsEl.className = "mx-groups";
+      for (let g = 0; g < rowSlice.length; g += 5) {
+        const grp = document.createElement("div");
+        grp.className = "mx-group";
+        rowSlice.slice(g, g + 5).forEach((ch) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          const prSt = ch.proofread_status || "";
+          const prCls = prSt ? (" pr-" + esc(prSt)) : "";
+          btn.className = "mx-cell " + esc(ch.status || "pending") + prCls;
+          const stageLabel = ch.stage === "core" ? "[核心词名]" : (ch.stage === "bulk" ? "[描述]" : "");
+          const prLabel = prSt === "checking" ? " | 校对中" : (prSt === "flagged" ? " | 待领航复核" : (prSt === "reviewing" ? " | 领航复核中" : (prSt === "passed" ? " | 已过审(0修正)" : (prSt === "fixed" ? (" | 校对已修正 " + (ch.proofread_fixes || 0) + " 处") : (prSt === "failed" ? (" | 校对异常: " + (ch.proofread_error || "")) : "")))));
+          btn.title = ch.doc_id + (stageLabel ? (" " + stageLabel) : "") + " 块 " + ch.chunk_index + "/" + ch.chunk_total + " | " + ch.status + prLabel + " | " + (ch.unit_count || 0) + "条 / " + (ch.char_count || 0) + "字" + (ch.lane_id ? (" | 泳道" + ch.lane_id) : "") + (ch.error ? (" | 错误: " + ch.error) : "");
+          btn.addEventListener("click", () => openChunkModal(ch.chunk_key));
+          grp.appendChild(btn);
+        });
+        groupsEl.appendChild(grp);
+      }
+      rowEl.appendChild(groupsEl);
+      frag.appendChild(rowEl);
+    }
+    gridEl.replaceChildren(frag);
+    gridEl.scrollTop = prevScrollTop;
+  }
+
+  function updateProofreadLegend(prefix, counts) {
+    const leg = $(prefix + "-pr-legend");
+    if (!leg) return;
+    const cCheck = (counts && counts.pr_checking) || 0;
+    const cFlag = (counts && counts.pr_flagged) || 0;
+    const cRev = (counts && counts.pr_reviewing) || 0;
+    const cPass = (counts && counts.pr_passed) || 0;
+    const cFix = (counts && counts.pr_fixed) || 0;
+    const cFail = (counts && counts.pr_failed) || 0;
+    const hasPr = (cCheck + cFlag + cRev + cPass + cFix + cFail) > 0;
+    leg.classList.toggle("show", hasPr);
+    if (hasPr) {
+      $(prefix + "-pr-checking").textContent = cCheck;
+      const flagEl = $(prefix + "-pr-flagged");
+      if (flagEl) flagEl.textContent = cFlag;
+      const revEl = $(prefix + "-pr-reviewing");
+      if (revEl) revEl.textContent = cRev;
+      $(prefix + "-pr-passed").textContent = cPass;
+      $(prefix + "-pr-fixed").textContent = cFix;
+    }
+  }
+
+  function renderMatrix(r) {
+    // 0. Live Proofread Report Bar (always reflects real-time checkpoint + latest report)
+    const prLive = r.proofread_summary;
+    const prBox = $("proofread-box");
+    if (prBox && prLive && prLive.has_activity) {
+      const inProg = (prLive.checking_chunks || 0) + (prLive.flagged_chunks || 0) + (prLive.reviewing_chunks || 0);
+      const parts = [
+        "过审 " + (prLive.passed_chunks || 0) + " 块",
+        "已修正 " + (prLive.fixed_chunks || 0) + " 块（共 " + (prLive.total_fixes || 0) + " 处修改）"
+      ];
+      if (inProg > 0) {
+        if (prLive.checking_chunks) parts.push("校对中 " + prLive.checking_chunks + " 块");
+        if (prLive.flagged_chunks) parts.push("待复核 " + prLive.flagged_chunks + " 块（约 " + (prLive.remaining_flags || 0) + " 条）");
+        if (prLive.reviewing_chunks) parts.push("领航复核中 " + prLive.reviewing_chunks + " 块");
+        prBox.textContent = "【实时校对进度】" + parts.join(" | ");
+      } else {
+        if (prLive.failed_chunks) parts.push("异常 " + prLive.failed_chunks + " 块");
+        const ts = prLive.report_updated_at ? (" " + prLive.report_updated_at) : "";
+        prBox.textContent = "【校对汇总" + ts + "】" + parts.join(" | ");
+      }
+      prBox.style.display = "block";
+    }
+
+    // 1. Unified Database Matrix (Lead Core + Bulk DB in one flat list)
+    const dbm = r.db_matrix || { counts: { pending: 0, running: 0, done: 0, abnormal: 0, total: 0 }, chunks: [] };
+    const dbc = dbm.counts || {};
+    $("mx-db-total-badge").textContent = (dbc.total || 0) + " 块";
+    $("mx-db-pending").textContent = dbc.pending || 0;
+    $("mx-db-running").textContent = dbc.running || 0;
+    $("mx-db-done").textContent = (dbc.done || 0) + (dbc.pilot || 0);
+    $("mx-db-abnormal").textContent = (dbc.abnormal || 0) + (dbc.pr_failed || 0);
+    updateProofreadLegend("mx-db", dbc);
+    const dbDone = (dbc.done || 0) + (dbc.pilot || 0);
+    const dbPct = dbc.total > 0 ? Math.round((dbDone / dbc.total) * 100) : 0;
+    $("mx-db-pct-text").textContent = dbPct + "% (" + dbDone + "/" + (dbc.total || 0) + ")";
+    const dbAbnBtn = $("btn-mx-db-only-abn");
+    dbAbnBtn.textContent = "仅看异常 (" + ((dbc.abnormal || 0) + (dbc.pr_failed || 0)) + ")";
+    dbAbnBtn.classList.toggle("btn-danger-outline", mxDbOnlyAbnormal);
+    renderMatrixCells(
+      $("mx-db-grid"),
+      dbm.chunks || [],
+      mxDbOnlyAbnormal ? "数据库当前无异常切片。" : "尚无数据库切片记录；点击上方领航锁词后将一排展示全部数据库块。"
+    );
+
+    // 2. Large Story Pool Matrix (Split View for RPG: Left=Primary Long Script, Right=All Large Maps Flattened)
+    const scm = r.script_matrix || { docs: [], large_docs: [], selected_doc_id: "", counts: {}, chunks: [], large_counts: {}, large_all_counts: {}, large_chunks: [], large_split: { enabled: false }, small_counts: {}, small_chunks: [] };
+    const pe = r.pilot_exemplar;
+    if (pe && (pe.pilot_source_block || pe.exemplar_text)) {
+      $("mx-pilot-badge").textContent = "标杆 " + (pe.pilot_chunk_key || pe.doc_id || "#1");
+      $("mx-pilot-badge").style.display = "inline-flex";
+      $("btn-edit-pilot").style.display = "inline-flex";
+    } else {
+      $("mx-pilot-badge").style.display = "none";
+      $("btn-edit-pilot").style.display = "none";
+    }
+
+    const sp = scm.large_split || { enabled: false };
+    const largeAllTotal = (scm.large_all_counts && scm.large_all_counts.total) || (scm.large_counts && scm.large_counts.total) || 0;
+    $("mx-total-badge").textContent = largeAllTotal + " 块";
+
+    if (sp.enabled) {
+      $("mx-single-wrap").style.display = "none";
+      $("mx-single-controls").style.display = "none";
+      $("mx-split-wrap").style.display = "grid";
+
+      // Left: Primary Long Script (e.g. script_CommonEvents)
+      const pc = sp.primary_counts || { pending: 0, running: 0, done: 0, pilot: 0, abnormal: 0, total: 0 };
+      const pDone = (pc.done || 0) + (pc.pilot || 0);
+      const pPct = pc.total > 0 ? Math.round((pDone / pc.total) * 100) : 0;
+      $("mx-primary-title").textContent = (sp.primary_doc_id || "主剧情长轴");
+      $("mx-primary-badge").textContent = (pc.total || 0) + " 块";
+      $("mx-primary-pct").textContent = pPct + "% (" + pDone + "/" + (pc.total || 0) + ")";
+      $("mx-primary-pending").textContent = pc.pending || 0;
+      $("mx-primary-running").textContent = pc.running || 0;
+      $("mx-primary-done").textContent = pDone;
+      $("mx-primary-abnormal").textContent = (pc.abnormal || 0) + (pc.pr_failed || 0);
+      updateProofreadLegend("mx-primary", pc);
+      const pAbnBtn = $("btn-mx-primary-only-abn");
+      pAbnBtn.textContent = "仅看异常 (" + ((pc.abnormal || 0) + (pc.pr_failed || 0)) + ")";
+      pAbnBtn.classList.toggle("btn-danger-outline", mxOnlyAbnormal);
+      renderMatrixCells(
+        $("mx-primary-grid"),
+        sp.primary_chunks || [],
+        mxOnlyAbnormal ? "主剧情当前无异常切片。" : "尚无主剧情切片。"
+      );
+
+      // Right: All Other Large Maps Flattened (with optional per-map filter)
+      const mc = sp.maps_counts || { pending: 0, running: 0, done: 0, pilot: 0, abnormal: 0, total: 0 };
+      const mDone = (mc.done || 0) + (mc.pilot || 0);
+      const mPct = mc.total > 0 ? Math.round((mDone / mc.total) * 100) : 0;
+      $("mx-maps-badge").textContent = (mc.total || 0) + " 块";
+      $("mx-maps-pct").textContent = mPct + "% (" + mDone + "/" + (mc.total || 0) + ")";
+      $("mx-maps-pending").textContent = mc.pending || 0;
+      $("mx-maps-running").textContent = mc.running || 0;
+      $("mx-maps-done").textContent = mDone;
+      $("mx-maps-abnormal").textContent = (mc.abnormal || 0) + (mc.pr_failed || 0);
+      updateProofreadLegend("mx-maps", mc);
+      const mAbnBtn = $("btn-mx-maps-only-abn");
+      mAbnBtn.textContent = "仅看异常 (" + ((mc.abnormal || 0) + (mc.pr_failed || 0)) + ")";
+      mAbnBtn.classList.toggle("btn-danger-outline", mxMapsOnlyAbnormal);
+
+      const mSel = $("mx-maps-doc-select");
+      const prevMapsDoc = sp.maps_selected_doc_id || "";
+      mSel.innerHTML = "";
+      const allOpt = document.createElement("option");
+      allOpt.value = "";
+      allOpt.textContent = "全部大地图 (" + ((sp.maps_docs || []).length) + " 个)";
+      if (!prevMapsDoc) allOpt.selected = true;
+      mSel.appendChild(allOpt);
+      (sp.maps_docs || []).forEach((d) => {
+        const opt = document.createElement("option");
+        opt.value = d.doc_id;
+        opt.textContent = d.doc_id + " (" + (d.done + d.pilot) + "/" + d.total + (d.abnormal > 0 ? (" · 异常" + d.abnormal) : "") + ")";
+        if (d.doc_id === prevMapsDoc) opt.selected = true;
+        mSel.appendChild(opt);
+      });
+
+      renderMatrixCells(
+        $("mx-maps-grid"),
+        sp.maps_chunks || [],
+        mxMapsOnlyAbnormal ? "大地图当前无异常切片。" : "尚无大地图切片。"
+      );
+    } else {
+      $("mx-single-wrap").style.display = "block";
+      $("mx-single-controls").style.display = "flex";
+      $("mx-split-wrap").style.display = "none";
+
+      const docs = (scm.large_docs && scm.large_docs.length) ? scm.large_docs : (scm.docs || []);
+      const sel = $("mx-doc-select");
+      const prevVal = scm.selected_doc_id || sel.value || "";
+      sel.innerHTML = "";
+      if (!docs.length) {
+        sel.innerHTML = '<option value="">（尚无主池剧情切片）</option>';
+      } else {
+        docs.forEach((d) => {
+          const opt = document.createElement("option");
+          opt.value = d.doc_id;
+          opt.textContent = d.doc_id + " (" + (d.done + d.pilot) + "/" + d.total + (d.abnormal > 0 ? (" · 异常" + d.abnormal) : "") + ")";
+          if (d.doc_id === prevVal) opt.selected = true;
+          sel.appendChild(opt);
+        });
+      }
+
+      const c = scm.large_counts || scm.counts || { pending: 0, running: 0, done: 0, pilot: 0, abnormal: 0, total: 0 };
+      const largeChunks = Array.isArray(scm.large_chunks) ? scm.large_chunks : (scm.chunks || []);
+      $("mx-cnt-pending").textContent = c.pending || 0;
+      $("mx-cnt-running").textContent = c.running || 0;
+      $("mx-cnt-done").textContent = c.done || 0;
+      $("mx-cnt-pilot").textContent = c.pilot || 0;
+      $("mx-cnt-abnormal").textContent = (c.abnormal || 0) + (c.pr_failed || 0);
+      updateProofreadLegend("mx-large", c);
+      const abnBtn = $("btn-mx-only-abn");
+      abnBtn.textContent = "仅看异常 (" + ((c.abnormal || 0) + (c.pr_failed || 0)) + ")";
+      abnBtn.classList.toggle("btn-danger-outline", mxOnlyAbnormal);
+
+      const finished = (c.done || 0) + (c.pilot || 0);
+      const pct = c.total > 0 ? Math.round((finished / c.total) * 100) : 0;
+      $("mx-pct-text").textContent = pct + "% (" + finished + "/" + (c.total || 0) + ")";
+
+      renderMatrixCells(
+        $("mx-grid"),
+        largeChunks,
+        mxOnlyAbnormal ? "长剧情主池当前无异常切片。" : "领航定调批准后启动主力剧情翻译，此处将独立呈现长剧情主池切片矩阵。"
+      );
+    }
+
+    // 3. Small Fragment Pool Matrix (Tiny Maps / Short Events)
+    const smc = scm.small_counts || { pending: 0, running: 0, done: 0, pilot: 0, abnormal: 0, total: 0 };
+    const smallChunks = Array.isArray(scm.small_chunks) ? scm.small_chunks : [];
+    const smDone = (smc.done || 0) + (smc.pilot || 0);
+    const smPct = smc.total > 0 ? Math.round((smDone / smc.total) * 100) : 0;
+    $("mx-small-total-badge").textContent = (smc.total || 0) + " 块";
+    $("mx-small-pending").textContent = smc.pending || 0;
+    $("mx-small-running").textContent = smc.running || 0;
+    $("mx-small-done").textContent = smDone;
+    $("mx-small-abnormal").textContent = (smc.abnormal || 0) + (smc.pr_failed || 0);
+    updateProofreadLegend("mx-small", smc);
+    $("mx-small-pct-text").textContent = smPct + "% (" + smDone + "/" + (smc.total || 0) + ")";
+    const smAbnBtn = $("btn-mx-small-only-abn");
+    smAbnBtn.textContent = "仅看异常 (" + ((smc.abnormal || 0) + (smc.pr_failed || 0)) + ")";
+    smAbnBtn.classList.toggle("btn-danger-outline", mxSmallOnlyAbnormal);
+    renderMatrixCells(
+      $("mx-small-grid"),
+      smallChunks,
+      mxSmallOnlyAbnormal ? "小碎片池当前无异常切片。" : "尚无小碎片切片记录；启动主力剧情飞轮后，小地图与短事件将独立在此刷绿。"
+    );
+  }
+
+  async function openChunkModal(chunkKey) {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return;
+    mxActiveChunkKey = chunkKey;
+    try {
+      const r = await callTool("app_flywheel_matrix", { action: "get_chunk", workspace: ws, chunk_key: chunkKey });
+      const ch = r.chunk || {};
+      $("modal-chunk-title").textContent = ch.chunk_key || chunkKey;
+      $("modal-chunk-status").textContent = ch.status || "-";
+      $("modal-chunk-status").className = "badge " + (ch.status === "done" ? "ok" : (ch.status === "abnormal" ? "err" : (ch.status === "pilot" ? "info" : "warn")));
+      $("modal-chunk-meta").textContent = "文档: " + (ch.doc_id || "-") + " · 块 " + (ch.chunk_index || 0) + "/" + (ch.chunk_total || 0) + " · 泳道 " + (ch.lane_id || "-") + " · 纪元 " + (ch.epoch_id || "-") + (ch.model ? (" · 模型 " + ch.model) : "");
+      if (ch.error || ch.proofread_error) {
+        $("modal-chunk-error").textContent = (ch.error ? ("异常信息：" + ch.error) : "") + (ch.proofread_error ? ((ch.error ? " | " : "") + "校对异常：" + ch.proofread_error) : "");
+        $("modal-chunk-error").style.display = "block";
+      } else {
+        $("modal-chunk-error").style.display = "none";
+      }
+      const box = $("modal-chunk-pairs");
+      box.innerHTML = "";
+      if (Array.isArray(ch.proofread_changes) && ch.proofread_changes.length) {
+        const diffBox = document.createElement("div");
+        diffBox.className = "mx-pr-diff-box";
+        diffBox.innerHTML = '<div><strong>校对已修正 ' + ch.proofread_changes.length + ' 处</strong>（领航复核定稿）</div>' +
+          ch.proofread_changes.map((chg) =>
+            '<div style="border-top:1px dashed rgba(202,138,4,0.25);padding-top:4px;">' +
+            '<div class="mono muted-sm">[#' + esc(chg.uid) + '] ' + esc(chg.reason || "领航校对修正") + '</div>' +
+            '<div class="muted-sm" style="text-decoration:line-through;">' + esc(chg.before || "") + '</div>' +
+            '<div>→ ' + esc(chg.after || "") + '</div>' +
+            '</div>'
+          ).join("");
+        box.appendChild(diffBox);
+      }
+      (r.pairs || []).forEach((p) => {
+        const div = document.createElement("div");
+        div.className = "mx-pair";
+        const tag = p.speaker ? ("【" + p.speaker + "】") : (p.field_name ? ("[" + p.field_name + "]") : "");
+        div.innerHTML =
+          '<div class="muted-sm mono">[#' + esc(p.uid) + '] ' + esc(tag) + esc(p.source) + '</div>' +
+          '<div>' + (p.target ? esc(tag + p.target) : '<span class="muted-sm">（尚未翻译）</span>') + '</div>';
+        box.appendChild(div);
+      });
+      openModal("modal-chunk");
+    } catch (e) { showToast("加载切片失败: " + e.message, 3500); }
+  }
+
+  async function retranslateActiveChunk(useLead) {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws || !mxActiveChunkKey) return;
+    const btnMain = $("btn-chunk-re-main");
+    const btnLead = $("btn-chunk-re-lead");
+    btnMain.disabled = true; btnLead.disabled = true;
+    showToast("正在用" + (useLead ? "领航" : "主力") + "模型重翻 " + mxActiveChunkKey + "...");
+    try {
+      const r = await callTool("app_flywheel_matrix", {
+        action: "retranslate_chunk",
+        workspace: ws,
+        chunk_key: mxActiveChunkKey,
+        use_lead: !!useLead,
+        main_api_id: $("sel-main-api").value || undefined,
+        lead_api_id: $("sel-lead-api").value || undefined,
+        global_guide_ids: [...selectedGlobalGuideIds],
+        work_guide_id: $("sel-work-guide").value || undefined,
+        supplementary_guide: $("inp-supp-guide").value.trim(),
+        target_lang: $("inp-target-lang").value.trim() || "简体中文"
+      });
+      showToast(r.ok ? ("单块重翻成功：" + mxActiveChunkKey) : ("重翻失败：" + (r.error || "")), 3500);
+      await loadMatrix();
+      await openChunkModal(mxActiveChunkKey);
+    } catch (e) {
+      showToast("单块重翻失败: " + e.message, 4000);
+    } finally {
+      btnMain.disabled = false; btnLead.disabled = false;
+    }
+  }
+
+  $("mx-doc-select").addEventListener("change", () => { $("mx-show-all").checked = false; loadMatrix(); });
+  $("mx-show-all").addEventListener("change", loadMatrix);
+  $("mx-maps-doc-select").addEventListener("change", loadMatrix);
+  $("btn-mx-refresh").addEventListener("click", loadMatrix);
+  $("btn-mx-db-only-abn").addEventListener("click", () => { mxDbOnlyAbnormal = !mxDbOnlyAbnormal; loadMatrix(); });
+  $("btn-mx-only-abn").addEventListener("click", () => { mxOnlyAbnormal = !mxOnlyAbnormal; loadMatrix(); });
+  $("btn-mx-primary-only-abn").addEventListener("click", () => { mxOnlyAbnormal = !mxOnlyAbnormal; loadMatrix(); });
+  $("btn-mx-maps-only-abn").addEventListener("click", () => { mxMapsOnlyAbnormal = !mxMapsOnlyAbnormal; loadMatrix(); });
+  $("btn-mx-small-only-abn").addEventListener("click", () => { mxSmallOnlyAbnormal = !mxSmallOnlyAbnormal; loadMatrix(); });
+  let mxResizeTimer = null;
+  window.addEventListener("resize", () => {
+    if (!mxLastData) return;
+    clearTimeout(mxResizeTimer);
+    mxResizeTimer = setTimeout(() => { if (mxLastData) renderMatrix(mxLastData); }, 120);
+  });
+  $("btn-chunk-re-main").addEventListener("click", () => retranslateActiveChunk(false));
+  $("btn-chunk-re-lead").addEventListener("click", () => retranslateActiveChunk(true));
+
+  function openPilotEditorModal() {
+    const pe = (dashboard && dashboard.workspace_info && dashboard.workspace_info.pilot_exemplar) || (mxLastData && mxLastData.pilot_exemplar);
+    if (!pe) return showToast("当前尚无领航标杆");
+    $("modal-pilot-key").textContent = pe.pilot_chunk_key || pe.doc_id || "pilot";
+    $("ed-pilot-src").value = pe.pilot_source_block || pe.exemplar_text || "";
+    $("ed-pilot-tgt").value = pe.pilot_target_block || pe.exemplar_text || "";
+    openModal("modal-pilot");
+  }
+  $("btn-edit-pilot").addEventListener("click", openPilotEditorModal);
+  $("btn-edit-pilot-top").addEventListener("click", openPilotEditorModal);
+  $("btn-copy-pilot-preview").addEventListener("click", async () => {
+    const txt = ($("pilot-preview-box").textContent || "").trim();
+    if (!txt) return showToast("当前无标杆内容可复制");
+    try {
+      await navigator.clipboard.writeText(txt);
+      showToast("已复制标杆原文与译文");
+    } catch (_) {
+      const ta = document.createElement("textarea");
+      ta.value = txt; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select(); document.execCommand("copy"); document.body.removeChild(ta);
+      showToast("已复制标杆原文与译文");
+    }
+  });
+
+  $("btn-save-pilot").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    const tgt = $("ed-pilot-tgt").value.trim();
+    if (!ws || !tgt) return showToast("标杆译文不能为空");
+    try {
+      const r = await callTool("app_flywheel_matrix", { action: "update_pilot", workspace: ws, pilot_target_block: tgt });
+      if (r && r.pilot_exemplar) {
+        if (mxLastData) mxLastData.pilot_exemplar = r.pilot_exemplar;
+        if (dashboard && dashboard.workspace_info) dashboard.workspace_info.pilot_exemplar = r.pilot_exemplar;
+        if (r.pilot_exemplar.exemplar_text) {
+          $("pilot-preview-wrap").style.display = "flex";
+          $("pilot-preview-box").textContent = r.pilot_exemplar.exemplar_text;
+        }
+      }
+      closeModal("modal-pilot");
+      await refresh();
+      await loadMatrix();
+      showToast("标杆译文已校验并保存", 3000);
+    } catch (e) { showToast("标杆校验失败: " + e.message, 4500); }
+  });
+
+  $("btn-pause-mode-b").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return;
+    try {
+      const r = await callTool("app_flywheel_matrix", { action: "pause", workspace: ws });
+      showToast(r.pausing ? "已发送平滑暂停信号，等待当前块落盘..." : "当前无运行中任务", 3500);
+    } catch (e) { showToast("暂停失败: " + e.message, 3500); }
+  });
+
+  function openResetModalWithScope(defaultScope) {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先选择工作区");
+    if (defaultScope) {
+      const radio = document.querySelector('input[name="reset-scope"][value="' + defaultScope + '"]');
+      if (radio) radio.checked = true;
+    }
+    openModal("modal-reset");
+  }
+
+  $("btn-open-reset").addEventListener("click", () => openResetModalWithScope("database"));
+  $("btn-step1-extract").addEventListener("click", () => $("btn-auto-extract-guide").click());
+  $("btn-step2-edit-pilot").addEventListener("click", openPilotEditorModal);
+  $("btn-step2-reset-pilot").addEventListener("click", () => openResetModalWithScope("pilot"));
+  $("btn-step2-reset-db").addEventListener("click", () => openResetModalWithScope("database"));
+  $("btn-step3-reset-scripts").addEventListener("click", () => openResetModalWithScope("scripts"));
+  $("btn-step3-pilot").addEventListener("click", () => $("btn-run-mode-b").click());
+  $("sel-work-guide").addEventListener("change", () => { updateRunButtonLabel(); saveUiPrefsSilent(); });
+  ["sel-lead-api", "sel-db-api", "sel-pilot-api", "sel-main-api", "sel-critique-api", "sel-review-api"].forEach((id) => {
+    const el = $(id);
+    if (el) el.addEventListener("change", saveUiPrefsSilent);
+  });
+
+  $("btn-step3-run").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先选择工作区目录");
+    try {
+      await callTool("app_run_pipeline_b", buildModeBArgs(true));
+      $("pipe-phase-badge").textContent = "running";
+      $("pipeline-status-box").textContent = "正在启动主力双池飞轮全量翻译（支持断点无损续翻）...";
+      updatePipelineProgress({ status: "running", phase: "translating", translated_docs: 0, skipped_docs: 0, total_docs: selectedDocIds.size });
+      startPoll(ws);
+      showToast("已启动主力全量翻译");
+    } catch (e) { showToast(e.message, 4000); }
+  });
+
+  $("btn-confirm-reset").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return;
+    const checked = document.querySelector('input[name="reset-scope"]:checked');
+    const scope = checked ? checked.value : "database";
+    const btn = $("btn-confirm-reset");
+    btn.disabled = true;
+    try {
+      const r = await callTool("app_flywheel_matrix", { action: "reset", workspace: ws, scope });
+      closeModal("modal-reset");
+      await refresh();
+      await loadMatrix();
+      showToast(
+        `已重置（清理文件 ${r.removed_files || 0} 个，切片 ${r.removed_chunks || 0} 条` +
+        (r.reverted_edits ? `，撤销校对修改 ${r.reverted_edits} 条` : "") + "）",
+        4200
+      );
+    } catch (e) {
+      showToast("重置失败: " + e.message, 4500);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Mode B & Proofread
+  function startPoll(ws) {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(async () => {
+      try {
+        const st = await callTool("app_get_pipeline_status", { workspace: ws });
+        const job = st.bg_job || st.pipeline_state;
+        if (job) {
+          const code = job.status || job.state || job.phase || "-";
+          $("pipe-phase-badge").textContent = code;
+          $("pipeline-status-box").textContent = job.message || job.detail || "";
+          updatePipelineProgress(job, st.matrix_counts);
+          loadMatrix();
+          if (job.status && job.status !== "running") {
+            clearInterval(pollTimer); pollTimer = null;
+            await refresh();
+            if (job.status === "awaiting_pilot_approval") showToast("领航定调与标杆已完成，请预览后点击批准继续！", 4500);
+            else if (job.status === "paused") showToast("任务已平滑暂停，断点已原子落盘，随时可续翻。", 4000);
+            else if (job.status === "done") showToast("任务完成！", 3500);
+            else showToast("任务触发熔断或出错", 4000);
+          }
+        }
+      } catch (_) {}
+    }, 1800);
+  }
+
+  function buildModeBArgs(pilotApproved) {
+    const mainId = $("sel-main-api").value || undefined;
+    const leadId = $("sel-lead-api").value || undefined;
+    const dbId = ($("sel-db-api") && $("sel-db-api").value) || mainId;
+    const pilotId = ($("sel-pilot-api") && $("sel-pilot-api").value) || leadId;
+    const critiqueId = ($("sel-critique-api") && $("sel-critique-api").value) || mainId;
+    const reviewId = ($("sel-review-api") && $("sel-review-api").value) || leadId || mainId;
+    return {
+      workspace: $("inp-workspace").value.trim(),
+      game_dir: $("inp-game-dir").value.trim() || undefined,
+      main_api_id: mainId,
+      lead_api_id: leadId,
+      db_api_id: dbId,
+      pilot_api_id: pilotId,
+      critique_api_id: critiqueId,
+      review_api_id: reviewId,
+      global_guide_ids: [...selectedGlobalGuideIds],
+      work_guide_id: $("sel-work-guide").value || undefined,
+      supplementary_guide: $("inp-supp-guide").value.trim(),
+      selected_doc_ids: selectedDocIds.size > 0 ? [...selectedDocIds] : undefined,
+      concurrency: concurrencyVal,
+      target_lang: $("inp-target-lang").value.trim() || "简体中文",
+      direct_through: $("chk-direct-through").checked,
+      pilot_approved: !!pilotApproved,
+      enable_proofread: $("chk-proofread").checked,
+      auto_inject: $("chk-auto-inject").checked,
+      background: true
+    };
+  }
+
+  $("chk-direct-through").addEventListener("change", updateRunButtonLabel);
+
+  $("btn-run-mode-b").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先选择工作区目录");
+    const label = $("btn-run-mode-b").textContent.trim();
+    try {
+      await callTool("app_run_pipeline_b", buildModeBArgs(false));
+      $("pipe-phase-badge").textContent = "running";
+      $("pipeline-status-box").textContent = "已在后台启动：" + label + "...";
+      updatePipelineProgress({ status: "running", phase: "starting", translated_docs: 0, skipped_docs: 0, total_docs: selectedDocIds.size });
+      startPoll(ws);
+      showToast("已启动：" + label);
+    } catch (e) { showToast(e.message, 4000); }
+  });
+
+  $("btn-approve-pilot").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先选择工作区目录");
+    try {
+      await callTool("app_run_pipeline_b", buildModeBArgs(true));
+      $("btn-approve-pilot").style.display = "none";
+      $("pipe-phase-badge").textContent = "running";
+      $("pipeline-status-box").textContent = "标杆已批准，正在启动主力模型全量翻译...";
+      updatePipelineProgress({ status: "running", phase: "translating", translated_docs: 0, skipped_docs: 0, total_docs: selectedDocIds.size });
+      startPoll(ws);
+      showToast("已批准标杆，开始全量翻译");
+    } catch (e) { showToast(e.message, 4000); }
+  });
+
+  $("btn-run-proofread").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先选择工作区目录");
+    const mainId = $("sel-main-api").value || undefined;
+    const leadId = $("sel-lead-api").value || undefined;
+    const critiqueId = ($("sel-critique-api") && $("sel-critique-api").value) || mainId;
+    const reviewId = ($("sel-review-api") && $("sel-review-api").value) || leadId || mainId;
+    try {
+      await callTool("app_run_proofread", {
+        workspace: ws,
+        main_api_id: mainId,
+        lead_api_id: leadId,
+        critique_api_id: critiqueId,
+        review_api_id: reviewId,
+        global_guide_ids: [...selectedGlobalGuideIds],
+        work_guide_id: $("sel-work-guide").value || undefined,
+        supplementary_guide: $("inp-supp-guide").value.trim(),
+        selected_doc_ids: selectedDocIds.size > 0 ? [...selectedDocIds] : undefined,
+        target_lang: $("inp-target-lang").value.trim() || "简体中文",
+        concurrency: concurrencyVal || 1,
+        background: true
+      });
+      $("pipe-phase-badge").textContent = "proofread";
+      $("pipeline-status-box").textContent = "已在后台启动译后双模型校对（挑刺 → 终审带上下文复核）...";
+      updatePipelineProgress({ status: "running", phase: "proofread", translated_docs: 0, skipped_docs: 0, total_docs: selectedDocIds.size });
+      startPoll(ws);
+      showToast("双模型校对已启动");
+    } catch (e) { showToast(e.message, 4000); }
+  });
+
+  // SEP-1865 Handshake
+  async function init() {
+    try {
+      const res = await sendReq("ui/initialize", {
+        protocolVersion: "2026-01-26",
+        appInfo: { name: "antigravity-gameloc-ui", version: "0.4.0" },
+        appCapabilities: {}
+      }, 8000);
+      $("conn-dot").classList.remove("off");
+      if (res && res.hostContext) applyHostContext(res.hostContext);
+      postRpc({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+      await refresh();
+    } catch (e) {
+      $("conn-dot").classList.add("off");
+      showToast("离线预览模式: " + e.message);
+    }
+  }
+  init();
+})();
+</script>
+</body>
+</html>

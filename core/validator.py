@@ -1,0 +1,197 @@
+"""Pre-injection hard validator (circuit breaker against corrupt patches)."""
+
+from __future__ import annotations
+
+from typing import Dict, List, Optional, Tuple
+
+from .ir_codec import extract_unit_text, parse_anchored_text
+from .models import DocumentIR, ValidationIssue, ValidationReport
+from .token_guard import diff_tokens
+from .workspace import GameWorkspace
+
+
+def validate_document(
+    doc: DocumentIR,
+    translated_text: str,
+    target_encoding: Optional[str] = None,
+    allow_empty: bool = False,
+) -> Tuple[List[ValidationIssue], Dict[str, str]]:
+    """
+    Validate a single translated anchored-text document against its DocumentIR map.
+    Returns (issues, cleaned_uid_to_text).
+    """
+    issues: List[ValidationIssue] = []
+    parsed = parse_anchored_text(translated_text)
+    encoding = target_encoding or doc.encoding or "utf-8"
+
+    expected_by_uid = {u.uid: u for u in doc.units}
+
+    # 1. Duplicate anchor IDs
+    for dup_uid in parsed.duplicates:
+        issues.append(
+            ValidationIssue(
+                severity="error",
+                code="DUPLICATE_ANCHOR",
+                doc_id=doc.doc_id,
+                rel_path=doc.rel_txt_path,
+                uid=dup_uid,
+                message=f"锚点 [#{dup_uid}] 重复出现，已拦截回封。",
+            )
+        )
+
+    # 2. Unknown anchor IDs
+    for uid in parsed.order:
+        if uid not in expected_by_uid:
+            issues.append(
+                ValidationIssue(
+                    severity="error",
+                    code="UNKNOWN_ANCHOR",
+                    doc_id=doc.doc_id,
+                    rel_path=doc.rel_txt_path,
+                    uid=uid,
+                    message=f"未知锚点 [#{uid}]（不在 map.json 索引中）。",
+                )
+            )
+
+    # 3. Missing anchor IDs & per-unit checks
+    cleaned_map: Dict[str, str] = {}
+    for unit in doc.units:
+        if unit.uid not in parsed.entries:
+            issues.append(
+                ValidationIssue(
+                    severity="error",
+                    code="MISSING_ANCHOR",
+                    doc_id=doc.doc_id,
+                    rel_path=doc.rel_txt_path,
+                    uid=unit.uid,
+                    message=f"缺失锚点 [#{unit.uid}]（原文：{unit.source[:30]}）。",
+                )
+            )
+            continue
+
+        raw_body = parsed.entries[unit.uid]
+        cleaned = extract_unit_text(
+            raw_body,
+            has_speaker_prefix=bool(unit.speaker),
+            field_name=unit.field_name,
+        )
+        cleaned_map[unit.uid] = cleaned
+
+        # Empty check
+        if not allow_empty and unit.source.strip() and not cleaned.strip():
+            issues.append(
+                ValidationIssue(
+                    severity="error",
+                    code="EMPTY_TRANSLATION",
+                    doc_id=doc.doc_id,
+                    rel_path=doc.rel_txt_path,
+                    uid=unit.uid,
+                    message=f"锚点 [#{unit.uid}] 译文为空，但原文非空。",
+                )
+            )
+
+        # Control token check
+        tdiff = diff_tokens(unit.source, cleaned, profile=doc.token_profile)
+        if tdiff.has_critical_mismatch:
+            parts: List[str] = []
+            if tdiff.missing_critical:
+                parts.append(f"缺失控制符 {tdiff.missing_critical}")
+            if tdiff.extra_critical:
+                parts.append(f"多余控制符 {tdiff.extra_critical}")
+            issues.append(
+                ValidationIssue(
+                    severity="error",
+                    code="TOKEN_MISMATCH",
+                    doc_id=doc.doc_id,
+                    rel_path=doc.rel_txt_path,
+                    uid=unit.uid,
+                    message=f"锚点 [#{unit.uid}] 控制符不一致：{'；'.join(parts)}。",
+                )
+            )
+
+        # Encoding compatibility check
+        if encoding.lower().replace("_", "-") not in ("utf-8", "utf8"):
+            try:
+                cleaned.encode(encoding)
+            except UnicodeEncodeError as exc:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        code="ENCODING_INCOMPATIBLE",
+                        doc_id=doc.doc_id,
+                        rel_path=doc.rel_txt_path,
+                        uid=unit.uid,
+                        message=f"锚点 [#{unit.uid}] 包含目标编码 {encoding} 无法表示的字符：{exc}",
+                    )
+                )
+
+    return issues, cleaned_map
+
+
+def validate_workspace(
+    workspace: GameWorkspace,
+    allow_empty: bool = False,
+    partial: bool = False,
+) -> Tuple[ValidationReport, Dict[str, Dict[str, str]]]:
+    """
+    Validate documents in <workspace>/04_translated/ against 02_extracted/maps/.
+    When partial=True, missing files in 04_translated/ are skipped (for minimal patch
+    verification), while all existing translated files still undergo full hard validation.
+    Returns (ValidationReport, {doc_id: {uid: cleaned_text}}).
+    """
+    manifest = workspace.load_manifest()
+    docs = workspace.load_all_document_maps()
+
+    all_issues: List[ValidationIssue] = []
+    translated_docs: Dict[str, Dict[str, str]] = {}
+    checked_files = 0
+    checked_units = 0
+
+    for doc in docs:
+        t_path = workspace.translated_path(doc)
+        if not t_path.is_file():
+            if not partial:
+                all_issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        code="MISSING_FILE",
+                        doc_id=doc.doc_id,
+                        rel_path=doc.rel_txt_path,
+                        uid=None,
+                        message=f"缺少译文文件：{t_path}",
+                    )
+                )
+            continue
+
+        checked_files += 1
+        checked_units += len(doc.units)
+        content = t_path.read_text(encoding="utf-8")
+        doc_issues, cleaned = validate_document(
+            doc,
+            content,
+            target_encoding=doc.encoding or manifest.encoding,
+            allow_empty=allow_empty,
+        )
+        all_issues.extend(doc_issues)
+        translated_docs[doc.doc_id] = cleaned
+
+    if partial and checked_files == 0:
+        all_issues.append(
+            ValidationIssue(
+                severity="error",
+                code="NO_TRANSLATED_FILES",
+                doc_id="",
+                rel_path="04_translated",
+                uid=None,
+                message="尚未在 04_translated/ 找到任何已译文档，无法生成最小补丁。",
+            )
+        )
+
+    has_errors = any(i.severity == "error" for i in all_issues)
+    report = ValidationReport(
+        ok=not has_errors,
+        checked_files=checked_files,
+        checked_units=checked_units,
+        issues=all_issues,
+    )
+    return report, translated_docs
