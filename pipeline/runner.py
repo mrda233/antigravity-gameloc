@@ -2154,6 +2154,8 @@ def reset_workspace_translation(workspace: GameWorkspace, scope: str) -> Dict[st
         if isinstance(ps, dict):
             ps["pilot_source_block"] = ""
             ps["pilot_target_block"] = ""
+            ps["awaiting_pilot_approval"] = False
+            ps["pilot_preview"] = None
             if ps.get("state") == "awaiting_pilot_approval":
                 ps["state"] = "idle"
             ps["message"] = "已清除标杆译文，可重新抽取并试翻标杆。"
@@ -2197,6 +2199,8 @@ def reset_workspace_translation(workspace: GameWorkspace, scope: str) -> Dict[st
         if isinstance(ps, dict):
             ps["pilot_source_block"] = ""
             ps["pilot_target_block"] = ""
+            ps["awaiting_pilot_approval"] = False
+            ps["pilot_preview"] = None
             ps["state"] = "idle"
             ps["message"] = (
                 f"已重置核心数据库译文、术语表与标杆（已自动从作品规范恢复 {guide_terms_restored} 条锁定译名），可重新执行领航锁词。"

@@ -668,6 +668,7 @@ class GameLocMcpServer:
 
         allow_empty = bool(args.get("allow_empty", False))
         skip_validate = bool(args.get("skip_validate", False))
+        partial = bool(args.get("partial", False))
         background = bool(args.get("background", False))
         output_name = args.get("output_name") or None
         inject_extra: Dict[str, Any] = {}
@@ -687,9 +688,9 @@ class GameLocMcpServer:
                     "done": 0,
                     "total": 0,
                     "current_file": "",
-                    "detail": "正在校验译文完整性...",
+                    "detail": "正在校验已译文档（最小补丁模式）..." if partial else "正在校验译文完整性...",
                 }
-            report, translated_docs = validate_workspace(ws, allow_empty=allow_empty)
+            report, translated_docs = validate_workspace(ws, allow_empty=allow_empty, partial=partial)
             if not report.ok and not skip_validate:
                 dash = self._build_dashboard(str(ws.root))
                 payload = {
@@ -747,6 +748,8 @@ class GameLocMcpServer:
                 "ok": True,
                 "workspace": str(ws.root),
                 "adapter": adapter.name,
+                "partial": partial,
+                "translated_docs_count": len(translated_docs),
                 "outputs": [str(p) for p in out_files],
                 "dashboard": dash,
             }
@@ -754,10 +757,16 @@ class GameLocMcpServer:
                 self._inject_jobs[key] = {
                     "status": "done",
                     "phase": "done",
+                    "partial": partial,
+                    "translated_docs_count": len(translated_docs),
                     "done": len(out_files),
                     "total": len(out_files),
                     "outputs_count": len(out_files),
-                    "detail": f"已回封：{len(out_files)} / {len(out_files)}",
+                    "detail": (
+                        f"已回封最小补丁（{len(translated_docs)} 份已译文档，产出 {len(out_files)} 个文件）"
+                        if partial
+                        else f"已回封：{len(out_files)} / {len(out_files)}"
+                    ),
                 }
             return payload
 
@@ -2171,7 +2180,7 @@ class GameLocMcpServer:
             {"name": "app_detect_game", "title": "Detect Game", "description": "App-only engine detector.", "inputSchema": {"type": "object", "properties": {"game_dir": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_extract_game", "title": "Extract Game", "description": "App-only text extractor.", "inputSchema": {"type": "object", "properties": {"game_dir": {"type": "string"}, "workspace": {"type": "string"}, "adapter": {"type": "string"}, "merge_h": {"type": "boolean"}, "clean_ruby": {"type": "boolean"}}}, "_meta": app_only},
             {"name": "app_validate_workspace", "title": "Validate Workspace", "description": "App-only validator.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "allow_empty": {"type": "boolean"}}}, "_meta": app_only},
-            {"name": "app_inject_patch", "title": "Inject Patch", "description": "App-only patch injector.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "workspace": {"type": "string"}, "output_name": {"type": "string"}, "allow_empty": {"type": "boolean"}, "background": {"type": "boolean"}, "rpg_font_enable": {"type": "boolean"}, "rpg_font_preset": {"type": "string"}, "rpg_font_custom": {"type": "string"}}}, "_meta": app_only},
+            {"name": "app_inject_patch", "title": "Inject Patch", "description": "App-only patch injector.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "workspace": {"type": "string"}, "output_name": {"type": "string"}, "allow_empty": {"type": "boolean"}, "partial": {"type": "boolean"}, "background": {"type": "boolean"}, "rpg_font_enable": {"type": "boolean"}, "rpg_font_preset": {"type": "string"}, "rpg_font_custom": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_deploy_patch", "title": "Deploy Patch", "description": "App-only patch deployer.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "target": {"type": "string"}, "dry_run": {"type": "boolean"}}}, "_meta": app_only},
             {"name": "app_rollback_patch", "title": "Rollback Patch", "description": "App-only backup rollback.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "backup_id": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_api_profiles", "title": "Manage API Profiles", "description": "App-only multi-API CRUD and connectivity test.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "id": {"type": "string"}, "profile": {"type": "object"}, "default_main_id": {"type": "string"}, "default_lead_id": {"type": "string"}}}, "_meta": app_only},

@@ -131,9 +131,12 @@ def validate_document(
 def validate_workspace(
     workspace: GameWorkspace,
     allow_empty: bool = False,
+    partial: bool = False,
 ) -> Tuple[ValidationReport, Dict[str, Dict[str, str]]]:
     """
-    Validate all documents in <workspace>/04_translated/ against 02_extracted/maps/.
+    Validate documents in <workspace>/04_translated/ against 02_extracted/maps/.
+    When partial=True, missing files in 04_translated/ are skipped (for minimal patch
+    verification), while all existing translated files still undergo full hard validation.
     Returns (ValidationReport, {doc_id: {uid: cleaned_text}}).
     """
     manifest = workspace.load_manifest()
@@ -147,16 +150,17 @@ def validate_workspace(
     for doc in docs:
         t_path = workspace.translated_path(doc)
         if not t_path.is_file():
-            all_issues.append(
-                ValidationIssue(
-                    severity="error",
-                    code="MISSING_FILE",
-                    doc_id=doc.doc_id,
-                    rel_path=doc.rel_txt_path,
-                    uid=None,
-                    message=f"缺少译文文件：{t_path}",
+            if not partial:
+                all_issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        code="MISSING_FILE",
+                        doc_id=doc.doc_id,
+                        rel_path=doc.rel_txt_path,
+                        uid=None,
+                        message=f"缺少译文文件：{t_path}",
+                    )
                 )
-            )
             continue
 
         checked_files += 1
@@ -170,6 +174,18 @@ def validate_workspace(
         )
         all_issues.extend(doc_issues)
         translated_docs[doc.doc_id] = cleaned
+
+    if partial and checked_files == 0:
+        all_issues.append(
+            ValidationIssue(
+                severity="error",
+                code="NO_TRANSLATED_FILES",
+                doc_id="",
+                rel_path="04_translated",
+                uid=None,
+                message="尚未在 04_translated/ 找到任何已译文档，无法生成最小补丁。",
+            )
+        )
 
     has_errors = any(i.severity == "error" for i in all_issues)
     report = ValidationReport(

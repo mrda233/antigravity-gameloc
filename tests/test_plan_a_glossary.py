@@ -125,6 +125,101 @@ class TestPlanAGlossaryExtraction(unittest.TestCase):
             self.assertIn("顺路罢了", pe2["exemplar_text"])
             self.assertIn("译文：[#2165] 【奈莉奈】「忘带的东西吗？」", pe2["exemplar_text"])
 
+    def test_reset_pilot_clears_awaiting_pilot_approval(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from core.workspace import GameWorkspace
+        from pipeline.runner import (
+            load_pipeline_state,
+            reset_workspace_translation,
+            save_pilot_exemplar,
+            save_pipeline_state,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            ws = GameWorkspace(Path(td) / "ws")
+            ws.ensure_layout()
+            save_pilot_exemplar(ws, {"exemplar_text": "sample", "approved": False})
+            save_pipeline_state(
+                ws,
+                {
+                    "state": "awaiting_pilot_approval",
+                    "awaiting_pilot_approval": True,
+                    "pilot_preview": {"exemplar_text": "sample"},
+                    "message": "waiting",
+                },
+            )
+            reset_workspace_translation(ws, "pilot")
+            ps = load_pipeline_state(ws) or {}
+            self.assertEqual(ps.get("state"), "idle")
+            self.assertFalse(ps.get("awaiting_pilot_approval"))
+            self.assertIsNone(ps.get("pilot_preview"))
+
+    def test_validate_workspace_partial_mode(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from core.models import DocumentIR, ProjectManifest, TextUnit
+        from core.validator import validate_workspace
+        from core.workspace import GameWorkspace
+
+        with tempfile.TemporaryDirectory() as td:
+            ws = GameWorkspace(Path(td) / "ws")
+            ws.ensure_layout()
+            d1 = DocumentIR(
+                doc_id="doc1",
+                doc_kind="script",
+                rel_txt_path="scripts/doc1.txt",
+                source_file="doc1.bin",
+                encoding="utf-8",
+                token_profile="adv",
+                units=[TextUnit(uid="0001", source="テスト1")],
+            )
+            d2 = DocumentIR(
+                doc_id="doc2",
+                doc_kind="script",
+                rel_txt_path="scripts/doc2.txt",
+                source_file="doc2.bin",
+                encoding="utf-8",
+                token_profile="adv",
+                units=[TextUnit(uid="0001", source="テスト2")],
+            )
+            ws.save_document_map(d1)
+            ws.save_document_map(d2)
+            ws.save_manifest(
+                ProjectManifest(
+                    project_name="test",
+                    game_dir=td,
+                    adapter_name="eushully_sys4",
+                    engine_family="adv",
+                    engine_label="Eushully",
+                    encoding="utf-8",
+                    documents=[
+                        {"doc_id": "doc1", "doc_kind": "script", "rel_txt_path": "scripts/doc1.txt", "unit_count": 1},
+                        {"doc_id": "doc2", "doc_kind": "script", "rel_txt_path": "scripts/doc2.txt", "unit_count": 1},
+                    ],
+                )
+            )
+
+            # 0 translated files -> partial mode still errors with NO_TRANSLATED_FILES
+            rep0, docs0 = validate_workspace(ws, partial=True)
+            self.assertFalse(rep0.ok)
+            self.assertEqual(rep0.errors[0].code, "NO_TRANSLATED_FILES")
+            self.assertEqual(docs0, {})
+
+            # 1 of 2 translated -> full mode errors (MISSING_FILE), partial mode passes
+            t1 = ws.translated_path(d1)
+            t1.parent.mkdir(parents=True, exist_ok=True)
+            t1.write_text("[#0001] 测试1\n", encoding="utf-8")
+
+            rep_full, _ = validate_workspace(ws, partial=False)
+            self.assertFalse(rep_full.ok)
+            self.assertTrue(any(i.code == "MISSING_FILE" for i in rep_full.errors))
+
+            rep_part, docs_part = validate_workspace(ws, partial=True)
+            self.assertTrue(rep_part.ok, rep_part.to_dict())
+            self.assertEqual(list(docs_part.keys()), ["doc1"])
+            self.assertEqual(docs_part["doc1"]["0001"], "测试1")
+
 
 if __name__ == "__main__":
     unittest.main()

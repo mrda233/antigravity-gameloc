@@ -592,6 +592,7 @@ label.chk input { accent-color: var(--accent-primary); }
           <button class="btn btn-sm" id="btn-open-to-tr">打开待译</button>
           <button class="btn btn-sm" id="btn-open-tr">打开译文</button>
           <button class="btn btn-sm" id="btn-open-patch">打开补丁</button>
+          <button class="btn btn-primary" id="btn-inject-minimal" style="margin-left:auto;" title="仅校验并回封 04_translated 中已翻译的文档，忽略未译文档，适合实机最小补丁验收">生成最小补丁</button>
         </div>
         <div id="inject-progress-text" class="muted mono"></div>
         <div id="validate-issues" class="issue-box" style="display:none;"></div>
@@ -1574,7 +1575,8 @@ label.chk input { accent-color: var(--accent-primary); }
     const isDone = (status === "done" || status === "injected" || status === "validated");
     const isErr = (status === "circuit_broken" || status === "error");
     const isPaused = (status === "paused" || status === "interrupted");
-    const isAwait = (status === "awaiting_pilot_approval" || !!job.awaiting_pilot_approval);
+    const hasPilotObj = !!(dashboard && dashboard.workspace_info && dashboard.workspace_info.pilot_exemplar && (dashboard.workspace_info.pilot_exemplar.exemplar_text || dashboard.workspace_info.pilot_exemplar.pilot_target_block));
+    const isAwait = (status === "awaiting_pilot_approval" || (!!job.awaiting_pilot_approval && hasPilotObj));
     const isRunning = (status === "running" || status === "starting" || status === "pilot_database" || status === "pilot_exemplar" || status === "translating_database" || status === "translating" || status === "proofread" || status === "proofread_critique" || status === "proofread_review");
 
     if (pauseBtn) pauseBtn.style.display = isRunning ? "inline-flex" : "none";
@@ -1644,15 +1646,17 @@ label.chk input { accent-color: var(--accent-primary); }
     );
     const isPausedOrInterrupted = (status === "paused" || status === "interrupted");
     const isErr = (status === "circuit_broken" || status === "error");
-    const isAwaitPilot = (status === "awaiting_pilot_approval" || !!(job && job.awaiting_pilot_approval));
-    const isDoneAll = (status === "done" || status === "injected" || status === "validated");
-
     const hasWorkGuide = !!($("sel-work-guide") && $("sel-work-guide").value);
     const pilotExists = !!(pilot && (pilot.exemplar_text || pilot.pilot_target_block));
     const pilotApproved = !!(pilot && pilot.approved);
+    const isAwaitPilot = (status === "awaiting_pilot_approval" || (!!(job && job.awaiting_pilot_approval) && pilotExists));
     const docsList = (wsInfo && wsInfo.documents) || [];
-    const dbDocsList = docsList.filter((x) => x.doc_kind === "database");
+    const activeDocsList = (selectedDocIds && selectedDocIds.size > 0)
+      ? docsList.filter((x) => selectedDocIds.has(x.doc_id))
+      : docsList;
+    const dbDocsList = activeDocsList.filter((x) => x.doc_kind === "database");
     const dbDocsDone = dbDocsList.length === 0 || dbDocsList.every((x) => x.translated_exists && x.translated_units >= x.unit_count);
+    const isDoneAll = (status === "done" || status === "injected" || status === "validated");
     const totalDocs = Number(prog.total_docs) || 0;
     const readyDocs = Number(prog.ready_docs) || 0;
     const allDocsReady = (totalDocs > 0 && readyDocs >= totalDocs);
@@ -1684,9 +1688,16 @@ label.chk input { accent-color: var(--accent-primary); }
       btnRun2.style.display = "none";
       btnResetDb.style.display = "none";
     } else if (dbLocked) {
-      setStepVisual(2, "done", "已锁词", "核心数据库词名与术语图谱已就绪。如需重跑核心数据库可点击回退重做。");
+      setStepVisual(
+        2,
+        "done",
+        dbDocsList.length === 0 ? "已跳过" : "已锁词",
+        dbDocsList.length === 0
+          ? "当前勾选范围不含核心数据库文档，可直接进入 Step 3 试翻标杆。"
+          : "核心数据库词名与术语图谱已就绪。如需重跑核心数据库可点击回退重做。"
+      );
       btnRun2.style.display = "none";
-      btnResetDb.style.display = "inline-flex";
+      btnResetDb.style.display = dbDocsList.length === 0 ? "none" : "inline-flex";
     } else {
       const s2Paused = isPausedOrInterrupted && !dbLocked;
       setStepVisual(
@@ -2240,8 +2251,9 @@ label.chk input { accent-color: var(--accent-primary); }
       // Pilot preview & approval
       const pilot = wsInfo.pilot_exemplar;
       const pState = d.bg_job || wsInfo.pipeline_state;
-      const awaiting = (pState && (pState.status === "awaiting_pilot_approval" || pState.state === "awaiting_pilot_approval" || pState.awaiting_pilot_approval));
-      $("btn-approve-pilot").style.display = (awaiting || (pilot && !pilot.approved)) ? "inline-flex" : "none";
+      const pilotHasContent = !!(pilot && (pilot.exemplar_text || pilot.pilot_target_block));
+      const awaiting = (pState && (pState.status === "awaiting_pilot_approval" || pState.state === "awaiting_pilot_approval" || (pState.awaiting_pilot_approval && pilotHasContent)));
+      $("btn-approve-pilot").style.display = (awaiting || (pilotHasContent && !pilot.approved)) ? "inline-flex" : "none";
       if (pilot && pilot.exemplar_text) {
         $("pilot-preview-wrap").style.display = "flex";
         $("pilot-preview-box").textContent = pilot.exemplar_text;
@@ -2923,15 +2935,17 @@ label.chk input { accent-color: var(--accent-primary); }
     } catch (e) { showToast(e.message); }
   });
   let injectPollTimer = null;
-  $("btn-inject").addEventListener("click", async () => {
+  async function runInjectPatch(partial) {
     const ws = $("inp-workspace").value.trim();
     if (!ws) return showToast("请先指定工作区");
-    const btn = $("btn-inject");
+    const btnFull = $("btn-inject");
+    const btnMin = $("btn-inject-minimal");
     const progEl = $("inject-progress-text");
-    btn.disabled = true;
-    progEl.textContent = "回封进度：正在校验译文完整性...";
+    btnFull.disabled = true;
+    if (btnMin) btnMin.disabled = true;
+    progEl.textContent = partial ? "回封进度：正在校验已译文档（最小补丁模式）..." : "回封进度：正在校验译文完整性...";
     try {
-      const injectArgs = { workspace: ws, background: true };
+      const injectArgs = { workspace: ws, background: true, partial: !!partial };
       const rpgFontCard = $("card-rpg-font");
       if (rpgFontCard && rpgFontCard.style.display !== "none") {
         injectArgs.rpg_font_enable = $("chk-rpg-font-enable").checked;
@@ -2950,12 +2964,13 @@ label.chk input { accent-color: var(--accent-primary); }
           } else {
             clearInterval(injectPollTimer);
             injectPollTimer = null;
-            btn.disabled = false;
+            btnFull.disabled = false;
+            if (btnMin) btnMin.disabled = false;
             await refresh();
             if (ij.status === "done") {
               $("validate-issues").style.display = "none";
-              progEl.textContent = "已回封：" + ij.done + " / " + ij.total;
-              showToast("回封成功，产出 " + ij.done + " 个文件");
+              progEl.textContent = ij.detail || ("已回封：" + ij.done + " / " + ij.total);
+              showToast((ij.partial ? "最小补丁回封成功，产出 " : "回封成功，产出 ") + ij.done + " 个文件");
             } else {
               progEl.textContent = "回封拦截：" + (ij.error || "校验未通过");
               $("validate-issues").textContent = (ij.error || "") + "\n" + ((ij.report && ij.report.issues) || []).slice(0, 20).map((i) => "[" + i.code + "] " + i.rel_path + (i.uid ? " [#" + i.uid + "]" : "") + ": " + i.message).join("\n");
@@ -2966,11 +2981,14 @@ label.chk input { accent-color: var(--accent-primary); }
         } catch (_) {}
       }, 350);
     } catch (e) {
-      btn.disabled = false;
+      btnFull.disabled = false;
+      if (btnMin) btnMin.disabled = false;
       progEl.textContent = "回封失败：" + e.message;
       showToast(e.message, 4000);
     }
-  });
+  }
+  $("btn-inject").addEventListener("click", () => runInjectPatch(false));
+  $("btn-inject-minimal").addEventListener("click", () => runInjectPatch(true));
 
   async function openSub(subdir) {
     const ws = $("inp-workspace").value.trim();
