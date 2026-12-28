@@ -15,6 +15,7 @@ Zero third-party dependencies (Python 3 stdlib only).
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -43,6 +44,29 @@ DATABASE_SPECS: Dict[str, List[str]] = {
     "Enemies.json": ["name"],
     "States.json": ["name", "message1", "message2", "message3", "message4"],
 }
+
+# Whitelisted MZ plugin commands (code 357) carrying player-visible text.
+# Internal lookup keys (e.g. TRP_SkitMZ 'name' or TemplateEvent 'eventId') are strictly excluded.
+PLUGIN_CMD_STRING_ARGS: Dict[Tuple[str, str], List[Tuple[str, str]]] = {
+    ("TRP_SkitMZ", "name"): [("dispName", "speaker")],
+}
+
+PLUGIN_CMD_JSON_LIST_ARGS: Dict[Tuple[str, str], List[Tuple[str, str]]] = {
+    ("NanairoCustomChoice", "ShowCustomChoice"): [("choices", "choice")],
+}
+
+# Whitelisted plugins.js parameters carrying player-visible UI labels.
+PLUGINS_JS_STRING_KEYS: Dict[str, List[str]] = {
+    "ItemCombinationMZ": ["commandName", "requiredItemText", "combineText", "failureText"],
+    "MNKR_SupponShopStockMZ": ["Label of stock Number", "Label of sold out"],
+    "SimpleVoice": ["optionName"],
+}
+
+PLUGINS_JS_NESTED_LIST_KEYS: Dict[str, List[Tuple[str, str]]] = {
+    "ExtraWindow": [("WindowList", "Text")],
+}
+
+_PLUGINS_JS_RE = re.compile(r"^(.*?\$plugins\s*=\s*)(\[.*\])(\s*;?\s*)$", re.S)
 
 
 def _is_nonempty(val: Any) -> bool:
@@ -369,6 +393,70 @@ def _extract_command_list(
             i += 1
             continue
 
+        # 357 (MZ Plugin Command): extract only whitelisted player-visible arguments
+        if code == 357 and isinstance(params, list) and len(params) >= 4 and isinstance(params[3], dict):
+            p_key = (str(params[0]), str(params[1]))
+            args_dict = params[3]
+            for arg_key, fname in PLUGIN_CMD_STRING_ARGS.get(p_key, ()):
+                val = args_dict.get(arg_key)
+                if _is_nonempty(val):
+                    uid = _next_uid()
+                    meta = dict(container_meta)
+                    meta.update(
+                        {
+                            "json_file": filename,
+                            "op": "cmd_357_arg",
+                            "cmd_index": i,
+                            "arg_key": arg_key,
+                        }
+                    )
+                    units.append(
+                        TextUnit(
+                            uid=uid,
+                            source=val,
+                            field_name=fname,
+                            tokens=extract_critical_tokens(val, profile="rpg"),
+                            meta=meta,
+                        )
+                    )
+            for arg_key, fprefix in PLUGIN_CMD_JSON_LIST_ARGS.get(p_key, ()):
+                raw_list = args_dict.get(arg_key)
+                parsed_list: Optional[List[Any]] = None
+                if isinstance(raw_list, str):
+                    try:
+                        tmp = json.loads(raw_list)
+                        if isinstance(tmp, list):
+                            parsed_list = tmp
+                    except json.JSONDecodeError:
+                        parsed_list = None
+                elif isinstance(raw_list, list):
+                    parsed_list = raw_list
+                if parsed_list:
+                    for item_idx, item_val in enumerate(parsed_list):
+                        if _is_nonempty(item_val):
+                            uid = _next_uid()
+                            meta = dict(container_meta)
+                            meta.update(
+                                {
+                                    "json_file": filename,
+                                    "op": "cmd_357_json_list",
+                                    "cmd_index": i,
+                                    "arg_key": arg_key,
+                                    "item_index": item_idx,
+                                }
+                            )
+                            units.append(
+                                TextUnit(
+                                    uid=uid,
+                                    source=item_val,
+                                    field_name=f"{fprefix}_{item_idx + 1}",
+                                    tokens=extract_critical_tokens(item_val, profile="rpg"),
+                                    meta=meta,
+                                )
+                            )
+            i += 1
+            continue
+
         i += 1
 
 
@@ -535,6 +623,7 @@ def _resolve_cmd_list(root: Any, meta: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def _apply_units_to_json(root: Any, pairs: List[Tuple[TextUnit, str]]) -> None:
     cmd_blocks: List[Tuple[List[Dict[str, Any]], int, int, int, str]] = []
+    cmd_357_lists: Dict[Tuple[int, int, str], Tuple[List[Dict[str, Any]], List[Tuple[int, str]]]] = {}
 
     for unit, new_text in pairs:
         m = unit.meta
@@ -555,6 +644,14 @@ def _apply_units_to_json(root: Any, pairs: List[Tuple[TextUnit, str]]) -> None:
         elif op == "cmd_param":
             cmd_list = _resolve_cmd_list(root, m)
             cmd_list[int(m["cmd_index"])]["parameters"][int(m["param_index"])] = new_text
+        elif op == "cmd_357_arg":
+            cmd_list = _resolve_cmd_list(root, m)
+            cmd_list[int(m["cmd_index"])]["parameters"][3][str(m["arg_key"])] = new_text
+        elif op == "cmd_357_json_list":
+            cmd_list = _resolve_cmd_list(root, m)
+            key = (id(cmd_list), int(m["cmd_index"]), str(m["arg_key"]))
+            entry = cmd_357_lists.setdefault(key, (cmd_list, []))
+            entry[1].append((int(m["item_index"]), new_text))
         elif op == "cmd_text_block":
             cmd_list = _resolve_cmd_list(root, m)
             cmd_blocks.append(
@@ -562,6 +659,15 @@ def _apply_units_to_json(root: Any, pairs: List[Tuple[TextUnit, str]]) -> None:
             )
         else:
             raise ValueError(f"未知回封操作：{op}")
+
+    for (_list_id, cmd_idx, arg_key), (cmd_list, edits) in cmd_357_lists.items():
+        args_dict = cmd_list[cmd_idx]["parameters"][3]
+        raw_val = args_dict[arg_key]
+        was_str = isinstance(raw_val, str)
+        arr = json.loads(raw_val) if was_str else list(raw_val)
+        for item_idx, new_text in edits:
+            arr[item_idx] = new_text
+        args_dict[arg_key] = json.dumps(arr, ensure_ascii=False, separators=(",", ":")) if was_str else arr
 
     cmd_blocks.sort(key=lambda item: (id(item[0]), item[1]), reverse=True)
     for cmd_list, start_i, end_i, code, new_text in cmd_blocks:
@@ -576,6 +682,234 @@ def _apply_units_to_json(root: Any, pairs: List[Tuple[TextUnit, str]]) -> None:
                 {"code": code, "indent": indent, "parameters": [line]}
                 for line in new_lines
             ]
+
+
+def _parse_plugins_js(raw_text: str) -> Optional[Tuple[str, List[Dict[str, Any]], str]]:
+    m = _PLUGINS_JS_RE.match(raw_text)
+    if not m:
+        return None
+    try:
+        arr = json.loads(m.group(2))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(arr, list):
+        return None
+    return m.group(1), arr, m.group(3)
+
+
+def _extract_plugins_js(rel_file: str, raw_text: str) -> Optional[DocumentIR]:
+    parsed = _parse_plugins_js(raw_text)
+    if parsed is None:
+        return None
+    _, plugins_list, _ = parsed
+    units: List[TextUnit] = []
+    seq = 0
+
+    for p_idx, plug in enumerate(plugins_list):
+        if not isinstance(plug, dict) or not plug.get("status"):
+            continue
+        pname = str(plug.get("name") or "")
+        params = plug.get("parameters")
+        if not isinstance(params, dict):
+            continue
+
+        for key in PLUGINS_JS_STRING_KEYS.get(pname, ()):
+            val = params.get(key)
+            if _is_nonempty(val):
+                seq += 1
+                units.append(
+                    TextUnit(
+                        uid=f"{seq:04d}",
+                        source=val,
+                        field_name=key,
+                        context=f"{pname}.{key}",
+                        tokens=extract_critical_tokens(val, profile="rpg"),
+                        meta={
+                            "op": "plugins_js_param",
+                            "rel_file": rel_file,
+                            "plugin_index": p_idx,
+                            "plugin_name": pname,
+                            "param_key": key,
+                        },
+                    )
+                )
+
+        for list_key, field_key in PLUGINS_JS_NESTED_LIST_KEYS.get(pname, ()):
+            raw_list = params.get(list_key)
+            if not isinstance(raw_list, str) or not raw_list.strip():
+                continue
+            try:
+                outer = json.loads(raw_list)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(outer, list):
+                continue
+            for item_idx, item in enumerate(outer):
+                if isinstance(item, str):
+                    try:
+                        obj = json.loads(item)
+                    except json.JSONDecodeError:
+                        continue
+                elif isinstance(item, dict):
+                    obj = item
+                else:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                val = obj.get(field_key)
+                if _is_nonempty(val):
+                    seq += 1
+                    units.append(
+                        TextUnit(
+                            uid=f"{seq:04d}",
+                            source=val,
+                            field_name=field_key,
+                            context=f"{pname}.{list_key}[{item_idx}].{field_key}",
+                            tokens=extract_critical_tokens(val, profile="rpg"),
+                            meta={
+                                "op": "plugins_js_nested_list",
+                                "rel_file": rel_file,
+                                "plugin_index": p_idx,
+                                "plugin_name": pname,
+                                "param_key": list_key,
+                                "item_index": item_idx,
+                                "field_key": field_key,
+                            },
+                        )
+                    )
+
+    if not units:
+        return None
+    return DocumentIR(
+        doc_id="db_PluginsUI",
+        doc_kind="database",
+        rel_txt_path="database/PluginsUI.txt",
+        source_file=rel_file,
+        token_profile="rpg",
+        encoding="utf-8",
+        units=units,
+        meta={"file_kind": "plugins_js", "rel_file": rel_file},
+    )
+
+
+def _apply_units_to_plugins_js(raw_text: str, pairs: List[Tuple[TextUnit, str]]) -> str:
+    parsed = _parse_plugins_js(raw_text)
+    if parsed is None:
+        raise ValueError("无法解析 plugins.js 中的 $plugins JSON 数组")
+    prefix, plugins_list, suffix = parsed
+    nested_groups: Dict[Tuple[int, str], List[Tuple[int, str, str]]] = {}
+
+    for unit, new_text in pairs:
+        m = unit.meta
+        op = m["op"]
+        p_idx = int(m["plugin_index"])
+        param_key = str(m["param_key"])
+        if op == "plugins_js_param":
+            plugins_list[p_idx]["parameters"][param_key] = new_text
+        elif op == "plugins_js_nested_list":
+            nested_groups.setdefault((p_idx, param_key), []).append(
+                (int(m["item_index"]), str(m["field_key"]), new_text)
+            )
+        else:
+            raise ValueError(f"未知 plugins.js 回封操作：{op}")
+
+    for (p_idx, param_key), edits in nested_groups.items():
+        raw_list = plugins_list[p_idx]["parameters"][param_key]
+        outer = json.loads(raw_list)
+        by_item: Dict[int, List[Tuple[str, str]]] = {}
+        for item_idx, field_key, new_text in edits:
+            by_item.setdefault(item_idx, []).append((field_key, new_text))
+        for item_idx, field_edits in by_item.items():
+            elem = outer[item_idx]
+            was_str = isinstance(elem, str)
+            obj = json.loads(elem) if was_str else dict(elem)
+            for field_key, new_text in field_edits:
+                obj[field_key] = new_text
+            outer[item_idx] = json.dumps(obj, ensure_ascii=False, separators=(",", ":")) if was_str else obj
+        plugins_list[p_idx]["parameters"][param_key] = json.dumps(
+            outer, ensure_ascii=False, separators=(",", ":")
+        )
+
+    rendered = prefix + json.dumps(plugins_list, ensure_ascii=False, indent=2) + suffix
+    if _parse_plugins_js(rendered) is None:
+        raise ValueError("回封后的 plugins.js 自校验失败")
+    return rendered
+
+
+def _extract_plugin_talk_files(
+    talk_files: List[Tuple[str, Path]],
+) -> Optional[DocumentIR]:
+    units: List[TextUnit] = []
+    markers: List[MarkerEntry] = []
+    seq = 0
+
+    for rel_file, fp in talk_files:
+        raw_text = fp.read_bytes().decode("utf-8-sig", errors="replace")
+        lines = raw_text.splitlines(keepends=True)
+        emitted_header = False
+        header = f"---------- 【AutoTalk: {fp.name}】 ----------"
+        for line_idx, raw_line in enumerate(lines):
+            core = raw_line.rstrip("\r\n")
+            if not core.strip() or "\t" not in core:
+                continue
+            prefix, body = core.split("\t", 1)
+            if not _is_nonempty(body):
+                continue
+            seq += 1
+            uid = f"{seq:04d}"
+            if not emitted_header:
+                markers.append(MarkerEntry(before_uid=uid, text=header))
+                emitted_header = True
+            units.append(
+                TextUnit(
+                    uid=uid,
+                    source=body,
+                    speaker=prefix.strip() or None,
+                    tokens=extract_critical_tokens(body, profile="rpg"),
+                    meta={
+                        "op": "talk_line",
+                        "rel_file": rel_file,
+                        "line_index": line_idx,
+                        "prefix": prefix,
+                    },
+                )
+            )
+
+    if not units:
+        return None
+    return DocumentIR(
+        doc_id="script_PluginTalk",
+        doc_kind="script",
+        rel_txt_path="scripts/PluginTalk.txt",
+        source_file="plugins/data/*.talk",
+        token_profile="rpg",
+        encoding="utf-8",
+        units=units,
+        markers=markers,
+        meta={"file_kind": "plugin_talk"},
+    )
+
+
+def _apply_units_to_talk_file(raw_bytes: bytes, pairs: List[Tuple[TextUnit, str]]) -> bytes:
+    has_bom = raw_bytes.startswith(b"\xef\xbb\xbf")
+    raw_text = raw_bytes.decode("utf-8-sig")
+    lines = raw_text.splitlines(keepends=True)
+    for unit, new_text in pairs:
+        m = unit.meta
+        line_idx = int(m["line_index"])
+        prefix = str(m["prefix"])
+        orig = lines[line_idx]
+        if orig.endswith("\r\n"):
+            eol = "\r\n"
+        elif orig.endswith("\n"):
+            eol = "\n"
+        else:
+            eol = ""
+        # Keep single-line integrity for tab-delimited .talk rows
+        clean_line = new_text.replace("\r\n", " ").replace("\n", " ")
+        lines[line_idx] = f"{prefix}\t{clean_line}{eol}"
+    out_text = "".join(lines)
+    return (b"\xef\xbb\xbf" if has_bom else b"") + out_text.encode("utf-8")
 
 
 class RpgMakerMvMzAdapter(GameAdapter):
@@ -673,6 +1007,34 @@ class RpgMakerMvMzAdapter(GameAdapter):
             if doc:
                 docs.append(doc)
 
+        # 2B. Optional whitelisted plugins.js UI labels & plugin .talk scripts
+        rel_js_sub = "www/js" if variant == "MV" else "js"
+        src_js_dir = game_dir / Path(rel_js_sub)
+        src_plugins_js = src_js_dir / "plugins.js"
+        if src_plugins_js.is_file():
+            rel_pjs = f"{rel_js_sub}/plugins.js"
+            pjs_raw = src_plugins_js.read_text(encoding="utf-8-sig", errors="replace")
+            pjs_doc = _extract_plugins_js(rel_pjs, pjs_raw)
+            if pjs_doc:
+                dst_pjs = workspace.unpacked_dir / Path(rel_pjs)
+                dst_pjs.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_plugins_js, dst_pjs)
+                docs.append(pjs_doc)
+
+        src_talk_dir = src_js_dir / "plugins" / "data"
+        if src_talk_dir.is_dir():
+            talk_pairs: List[Tuple[str, Path]] = []
+            for tf in sorted(src_talk_dir.glob("*.talk")):
+                rel_tf = f"{rel_js_sub}/plugins/data/{tf.name}"
+                dst_tf = workspace.unpacked_dir / Path(rel_tf)
+                dst_tf.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(tf, dst_tf)
+                talk_pairs.append((rel_tf, dst_tf))
+            if talk_pairs:
+                talk_doc = _extract_plugin_talk_files(talk_pairs)
+                if talk_doc:
+                    docs.append(talk_doc)
+
         # 3. Write maps + anchored .txt
         manifest_docs: List[Dict[str, Any]] = []
         total_units = 0
@@ -728,6 +1090,8 @@ class RpgMakerMvMzAdapter(GameAdapter):
 
         docs = workspace.load_all_document_maps()
         by_file: Dict[str, List[Tuple[TextUnit, str]]] = {}
+        by_plugins_js: Dict[str, List[Tuple[TextUnit, str]]] = {}
+        by_talk_file: Dict[str, List[Tuple[TextUnit, str]]] = {}
 
         for doc in docs:
             if doc.doc_id not in translated_docs:
@@ -736,8 +1100,16 @@ class RpgMakerMvMzAdapter(GameAdapter):
             for unit in doc.units:
                 if unit.uid not in uid_map:
                     raise RuntimeError(f"缺少锚点译文：{doc.doc_id} [#{unit.uid}]")
-                jfile = str(unit.meta["json_file"])
-                by_file.setdefault(jfile, []).append((unit, uid_map[unit.uid]))
+                op = str(unit.meta.get("op", ""))
+                if op in ("plugins_js_param", "plugins_js_nested_list"):
+                    rel_f = str(unit.meta["rel_file"])
+                    by_plugins_js.setdefault(rel_f, []).append((unit, uid_map[unit.uid]))
+                elif op == "talk_line":
+                    rel_f = str(unit.meta["rel_file"])
+                    by_talk_file.setdefault(rel_f, []).append((unit, uid_map[unit.uid]))
+                else:
+                    jfile = str(unit.meta["json_file"])
+                    by_file.setdefault(jfile, []).append((unit, uid_map[unit.uid]))
 
         outputs: List[Path] = []
         updated_units = 0
@@ -752,6 +1124,29 @@ class RpgMakerMvMzAdapter(GameAdapter):
             json.loads(rendered)
             out_fp = out_data_dir / jfile
             out_fp.write_text(rendered, encoding="utf-8")
+            outputs.append(out_fp)
+            updated_units += len(pairs)
+
+        for rel_f, pairs in sorted(by_plugins_js.items()):
+            src_fp = workspace.unpacked_dir / Path(rel_f)
+            if not src_fp.is_file():
+                raise FileNotFoundError(f"缺少原始只读备份：{src_fp}")
+            raw_text = src_fp.read_text(encoding="utf-8-sig")
+            rendered = _apply_units_to_plugins_js(raw_text, pairs)
+            out_fp = workspace.patch_output_dir / Path(rel_f)
+            out_fp.parent.mkdir(parents=True, exist_ok=True)
+            out_fp.write_text(rendered, encoding="utf-8")
+            outputs.append(out_fp)
+            updated_units += len(pairs)
+
+        for rel_f, pairs in sorted(by_talk_file.items()):
+            src_fp = workspace.unpacked_dir / Path(rel_f)
+            if not src_fp.is_file():
+                raise FileNotFoundError(f"缺少原始只读备份：{src_fp}")
+            new_bytes = _apply_units_to_talk_file(src_fp.read_bytes(), pairs)
+            out_fp = workspace.patch_output_dir / Path(rel_f)
+            out_fp.parent.mkdir(parents=True, exist_ok=True)
+            out_fp.write_bytes(new_bytes)
             outputs.append(out_fp)
             updated_units += len(pairs)
 
