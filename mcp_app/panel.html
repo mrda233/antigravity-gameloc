@@ -666,7 +666,7 @@ label.chk input { accent-color: var(--accent-primary); }
 .mx-dot.pr-reviewing { background: #34d399; box-shadow: 0 0 0 2px #f59e0b; }
 .mx-dot.pr-passed { background: #34d399; position: relative; }
 .mx-dot.pr-fixed { background: #059669; box-shadow: inset 0 0 0 2px #fde047; }
-.mx-pr-legend { display: none; align-items: center; gap: 10px; margin-left: 6px; padding-left: 10px; border-left: 1px solid var(--border-secondary); }
+.mx-pr-legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: 6px; padding-left: 10px; border-left: 1px solid var(--border-secondary); }
 .mx-pr-legend.show { display: inline-flex; }
 .mx-pr-diff-box {
   padding: 8px 10px; border-radius: 6px; margin-bottom: 8px;
@@ -886,7 +886,12 @@ label.chk input { accent-color: var(--accent-primary); }
             <div class="row">
               <button class="btn btn-primary" id="btn-deploy">备份并部署</button>
               <button class="btn" id="btn-deploy-dry">预演部署</button>
-              <button class="btn btn-danger-outline" id="btn-rollback">一键回滚</button>
+              <button class="btn btn-danger-outline" id="btn-rollback" title="回滚最近一次未还原的部署快照">回滚上次</button>
+              <button class="btn btn-danger-outline" id="btn-rollback-initial" title="按顺序清理后续全部部署快照，一键还原到最初未打补丁的原版游戏">还原原版</button>
+              <label class="chk" id="deploy-font-wrap" style="margin:0 0 0 4px;" title="勾选时随补丁一同部署中文字体；取消勾选重新部署会自动恢复原版字体配置，保留译文">
+                <input type="checkbox" id="chk-deploy-font" checked />
+                <span>部署字体</span>
+              </label>
             </div>
             <div id="backup-list" class="backup-list">
               <div class="muted" style="font-size:12px;padding:6px 2px;">暂无历史备份，点击「备份并部署」自动生成快照</div>
@@ -905,21 +910,7 @@ label.chk input { accent-color: var(--accent-primary); }
               <span id="rpg-font-badge" class="badge">未加载</span>
             </div>
             <div class="font-row">
-              <span class="font-row-lbl">正文字体</span>
-              <div class="row-nowrap" style="gap:6px;flex:1;">
-                <select id="sel-body-font" style="flex:1;min-width:0;">
-                  <option value="source_han_serif" selected>思源宋体（默认 · Noto Serif SC）</option>
-                  <option value="source_han_sans">思源黑体（Noto Sans SC）</option>
-                  <option value="ms_yahei">微软雅黑（Microsoft YaHei）</option>
-                  <option value="simhei">黑体（SimHei）</option>
-                  <option value="kaiti">楷体（KaiTi）</option>
-                  <option value="custom">自定义字体名...</option>
-                </select>
-                <input type="text" id="inp-body-font-custom" placeholder="已安装字体名" style="display:none;width:130px;" />
-              </div>
-            </div>
-            <div class="font-row">
-              <span class="font-row-lbl">UI 字体</span>
+              <span class="font-row-lbl">主字体（UI）</span>
               <div class="row-nowrap" style="gap:6px;flex:1;">
                 <select id="sel-rpg-font" style="flex:1;min-width:0;">
                   <option value="source_han_sans" selected>思源黑体（默认 · Noto Sans SC）</option>
@@ -928,12 +919,28 @@ label.chk input { accent-color: var(--accent-primary); }
                   <option value="simhei">黑体（SimHei）</option>
                   <option value="kaiti">楷体（KaiTi）</option>
                   <option value="custom">自定义字体名...</option>
+                  <option value="none">不注入（保留游戏原字体）</option>
                 </select>
                 <input type="text" id="inp-rpg-font-custom" placeholder="已安装字体名" style="display:none;width:130px;" />
               </div>
             </div>
+            <div class="font-row" id="body-font-row" title="当前引擎仅支持单一主字体（目前仅 E社 AGE / eushully_sys4 支持双字体）">
+              <span class="font-row-lbl">正文字体</span>
+              <div class="row-nowrap" style="gap:6px;flex:1;">
+                <select id="sel-body-font" style="flex:1;min-width:0;" disabled>
+                  <option value="source_han_serif" selected>思源宋体（默认 · Noto Serif SC）</option>
+                  <option value="source_han_sans">思源黑体（Noto Sans SC）</option>
+                  <option value="ms_yahei">微软雅黑（Microsoft YaHei）</option>
+                  <option value="simhei">黑体（SimHei）</option>
+                  <option value="kaiti">楷体（KaiTi）</option>
+                  <option value="custom">自定义字体名...</option>
+                  <option value="none">不注入（保留游戏原字体）</option>
+                </select>
+                <input type="text" id="inp-body-font-custom" placeholder="已安装字体名" style="display:none;width:130px;" disabled />
+              </div>
+            </div>
             <div class="card-head" style="gap:8px;padding-top:2px;">
-              <label class="chk" style="margin:0;">
+              <label class="chk" id="chk-rpg-font-enable-wrap" style="margin:0;">
                 <input type="checkbox" id="chk-rpg-font-enable" checked />
                 <span>回封时自动注入中文字体</span>
               </label>
@@ -1106,7 +1113,7 @@ label.chk input { accent-color: var(--accent-primary); }
                 <span class="badge" id="review-off-badge" style="display:none;">已关闭</span>
               </span>
             </div>
-            <select id="sel-review-api" title="校对终审模型：负责复核挑刺报告并裁决写回译文（与领航模型共用过滤顺序，可独立选用性价比更高的节点）"></select>
+            <select id="sel-review-api" title="校对审核模型：负责复核挑刺报告并裁决写回译文（按「校对审核」用途标签过滤）"></select>
           </div>
         </div>
         <div class="grid-2">
@@ -1128,8 +1135,8 @@ label.chk input { accent-color: var(--accent-primary); }
           <label class="chk" title="默认不勾选防呆：先由领航试翻出标杆暂停等你验收，防止首轮误跑消耗大量 token">
             <input type="checkbox" id="chk-direct-through" /> 直通模式（跳过领航试翻人工确认）
           </label>
-          <label class="chk" title="Step 2 数据库译完后执行「代码硬检 + 批量挑刺 → 领航终审」，写回后自动刷新术语表">
-            <input type="checkbox" id="chk-proofread-db" /> 数据库校对
+          <label class="chk" title="Step 2 数据库译完后执行「代码硬检 + 批量挑刺 → 终审复核」，写回后自动刷新术语表再跑正文">
+            <input type="checkbox" id="chk-proofread-db" checked /> 数据库校对
           </label>
           <label class="chk" title="Step 4 正文译完后执行「初校挑刺 → 领航带上下文终审写入」">
             <input type="checkbox" id="chk-proofread" checked /> 正文校对
@@ -1306,6 +1313,7 @@ label.chk input { accent-color: var(--accent-primary); }
             <button type="button" class="btn btn-xs btn-tonal" id="btn-edit-pilot" style="display:none;">预览 / 微调标杆</button>
           </div>
           <div class="row">
+            <label class="chk" id="mx-split-toggle-wrap" style="display:none;" title="关闭后切回单栏全宽视图，支持下拉切换文档与平铺全部"><input type="checkbox" id="mx-split-toggle" checked /> 左右分栏</label>
             <div class="row" id="mx-single-controls">
               <select id="mx-doc-select" style="width:auto;min-width:160px;max-width:240px;"></select>
               <label class="chk"><input type="checkbox" id="mx-show-all" /> 显示全部</label>
@@ -1542,15 +1550,17 @@ label.chk input { accent-color: var(--accent-primary); }
       </div>
       <div class="field">
         <label>用途标签（可多选）</label>
-        <div class="row" style="gap:14px;">
-          <label class="chk"><input type="checkbox" id="ed-role-lead" /> 领航（提炼 / 打样 / 终审）</label>
+        <div class="row" style="gap:14px;flex-wrap:wrap;">
+          <label class="chk"><input type="checkbox" id="ed-role-lead" /> 领航（提炼 / 打样）</label>
           <label class="chk"><input type="checkbox" id="ed-role-main" checked /> 主力（数据库 / 剧情 / 小图）</label>
           <label class="chk"><input type="checkbox" id="ed-role-critique" /> 校对挑刺（初校）</label>
+          <label class="chk"><input type="checkbox" id="ed-role-review" /> 校对审核（终审）</label>
         </div>
-        <div class="row" style="margin-top:6px;gap:14px;">
+        <div class="row" style="margin-top:6px;gap:14px;flex-wrap:wrap;">
           <label class="chk"><input type="checkbox" id="ed-def-lead" /> 默认领航</label>
           <label class="chk"><input type="checkbox" id="ed-def-main" /> 默认主力</label>
           <label class="chk"><input type="checkbox" id="ed-def-critique" /> 默认挑刺</label>
+          <label class="chk"><input type="checkbox" id="ed-def-review" /> 默认校对审核</label>
         </div>
       </div>
     </div>
@@ -2699,9 +2709,11 @@ label.chk input { accent-color: var(--accent-primary); }
       $("ed-role-lead").checked = roles.includes("lead");
       $("ed-role-main").checked = roles.includes("main");
       $("ed-role-critique").checked = roles.includes("critique");
+      $("ed-role-review").checked = roles.includes("review");
       $("ed-def-lead").checked = (profile.id === apiBundle.default_lead_id);
       $("ed-def-main").checked = (profile.id === apiBundle.default_main_id);
       $("ed-def-critique").checked = (profile.id === apiBundle.default_critique_id);
+      $("ed-def-review").checked = (profile.id === apiBundle.default_review_id);
       $("btn-modal-test-api").style.display = "inline-flex";
     } else {
       editingApiOriginalId = "";
@@ -2717,9 +2729,11 @@ label.chk input { accent-color: var(--accent-primary); }
       $("ed-role-lead").checked = false;
       $("ed-role-main").checked = true;
       $("ed-role-critique").checked = false;
+      $("ed-role-review").checked = false;
       $("ed-def-lead").checked = false;
       $("ed-def-main").checked = false;
       $("ed-def-critique").checked = false;
+      $("ed-def-review").checked = false;
       $("btn-modal-test-api").style.display = "none";
     }
     $("ed-api-key").type = "password";
@@ -3407,35 +3421,45 @@ label.chk input { accent-color: var(--accent-primary); }
     }
 
     // API Profiles (Per-Step Dropdowns + Cards)
-    const apiBundle = d.api_profiles || { profiles: [], default_main_id: "", default_lead_id: "" };
+    const apiBundle = d.api_profiles || { profiles: [], default_main_id: "", default_lead_id: "", default_critique_id: "", default_review_id: "" };
     const profiles = apiBundle.profiles || [];
     const savedSm = (d.ui_prefs && d.ui_prefs.stage_models) || {};
-    const validApiIds = new Set(profiles.map((p) => p.id));
-    const pickValid = (curVal, savedVal, fallbackVal) => {
-      if (curVal && validApiIds.has(curVal)) return curVal;
-      if (savedVal && validApiIds.has(savedVal)) return savedVal;
-      if (fallbackVal && validApiIds.has(fallbackVal)) return fallbackVal;
+    const profileById = new Map(profiles.map((p) => [p.id, p]));
+    const hasRole = (p, roleKey) => !roleKey || (p.roles || ["main"]).includes(roleKey);
+    const pickValid = (curVal, savedVal, fallbackVal, roleFilter) => {
+      if (curVal && profileById.has(curVal)) {
+        const p = profileById.get(curVal);
+        if (hasRole(p, roleFilter)) return curVal;
+      }
+      if (savedVal && profileById.has(savedVal)) {
+        const p = profileById.get(savedVal);
+        if (hasRole(p, roleFilter)) return savedVal;
+      }
+      if (fallbackVal && profileById.has(fallbackVal)) {
+        const p = profileById.get(fallbackVal);
+        if (p.enabled !== false && hasRole(p, roleFilter)) return fallbackVal;
+      }
       return "";
     };
     const formatApiOpt = (p) => (p.enabled === false ? "[已停用] " : "") + p.name + (p.reasoning_effort ? (" [" + p.reasoning_effort + "]") : "") + " · " + p.model;
-    const fillStageSelect = (selEl, selectedVal, emptyLabel, rolePriority) => {
+    const fillStageSelect = (selEl, selectedVal, emptyLabel, roleFilter, noMatchLabel) => {
       if (!selEl) return;
       selEl.innerHTML = "";
-      const activeProfiles = profiles.filter((p) => p.enabled !== false || p.id === selectedVal);
+      const matched = profiles.filter((p) => {
+        if (!hasRole(p, roleFilter)) return false;
+        return p.enabled !== false || (selectedVal && p.id === selectedVal);
+      });
       if (emptyLabel) {
         const emp = document.createElement("option");
         emp.value = "";
         emp.textContent = emptyLabel;
         if (!selectedVal) emp.selected = true;
         selEl.appendChild(emp);
-      } else if (!activeProfiles.length) {
-        selEl.innerHTML = '<option value="">请先在「API 与工具」中启用或新增</option>';
+      } else if (!matched.length) {
+        selEl.innerHTML = '<option value="">' + esc(noMatchLabel || "请先在「API 与工具」中启用对应用途节点") + '</option>';
         return;
       }
-      const ordered = rolePriority
-        ? [...activeProfiles].sort((a, b) => (((b.roles || []).includes(rolePriority) ? 1 : 0) - ((a.roles || []).includes(rolePriority) ? 1 : 0)))
-        : activeProfiles;
-      ordered.forEach((p) => {
+      matched.forEach((p) => {
         const o = document.createElement("option");
         o.value = p.id;
         o.textContent = formatApiOpt(p);
@@ -3449,15 +3473,15 @@ label.chk input { accent-color: var(--accent-primary); }
     const selCritique = $("sel-critique-api");
     const selReview = $("sel-review-api");
 
-    const curLead = pickValid(selLead.value, savedSm.lead_api_id, apiBundle.default_lead_id);
-    const curMain = pickValid(selMain.value, savedSm.main_api_id, apiBundle.default_main_id);
-    const curCritique = pickValid(selCritique.value, savedSm.critique_api_id, apiBundle.default_critique_id || curMain);
-    const curReview = pickValid(selReview ? selReview.value : "", savedSm.review_api_id, apiBundle.default_lead_id || curLead);
+    const curLead = pickValid(selLead.value, savedSm.lead_api_id, apiBundle.default_lead_id, "lead");
+    const curMain = pickValid(selMain.value, savedSm.main_api_id, apiBundle.default_main_id, "main");
+    const curCritique = pickValid(selCritique.value, savedSm.critique_api_id, apiBundle.default_critique_id, "critique");
+    const curReview = pickValid(selReview ? selReview.value : "", savedSm.review_api_id, apiBundle.default_review_id, "review");
 
     fillStageSelect(selLead, curLead, "（跟随主力）", "lead");
-    fillStageSelect(selMain, curMain, "", "main");
+    fillStageSelect(selMain, curMain, "", "main", "（无已启用的主力模型）");
     fillStageSelect(selCritique, curCritique, "（跟随主力）", "critique");
-    if (selReview) fillStageSelect(selReview, curReview, "（跟随领航）", "lead");
+    if (selReview) fillStageSelect(selReview, curReview, "（跟随领航）", "review");
     syncUnifiedRoleModelDisplays();
 
     const apiListEl = $("api-list");
@@ -3473,9 +3497,11 @@ label.chk input { accent-color: var(--accent-primary); }
         (roles.includes("lead") ? '<span class="badge">领航</span>' : '') +
         (roles.includes("main") ? '<span class="badge">主力</span>' : '') +
         (roles.includes("critique") ? '<span class="badge">挑刺</span>' : '') +
+        (roles.includes("review") ? '<span class="badge">审核</span>' : '') +
         (p.id === apiBundle.default_lead_id ? '<span class="badge warn">默认领航</span>' : '') +
         (p.id === apiBundle.default_main_id ? '<span class="badge ok">默认主力</span>' : '') +
         (p.id === apiBundle.default_critique_id ? '<span class="badge info">默认挑刺</span>' : '') +
+        (p.id === apiBundle.default_review_id ? '<span class="badge warn">默认审核</span>' : '') +
         (!isEnabled ? '<span class="badge">已停用</span>' : '');
       div.innerHTML =
         '<span class="drag-handle" title="按住拖动调整排序">' + DRAG_GRIP_SVG + '</span>' +
@@ -3905,6 +3931,7 @@ label.chk input { accent-color: var(--accent-primary); }
     if ($("ed-role-lead").checked) roles.push("lead");
     if ($("ed-role-main").checked) roles.push("main");
     if ($("ed-role-critique").checked) roles.push("critique");
+    if ($("ed-role-review").checked) roles.push("review");
     if (!roles.length) roles.push("main");
     try {
       await callTool("app_api_profiles", {
@@ -3921,7 +3948,8 @@ label.chk input { accent-color: var(--accent-primary); }
           roles,
           set_default_lead: $("ed-def-lead").checked,
           set_default_main: $("ed-def-main").checked,
-          set_default_critique: $("ed-def-critique").checked
+          set_default_critique: $("ed-def-critique").checked,
+          set_default_review: $("ed-def-review").checked
         }
       });
       closeModal("modal-api");
@@ -4326,7 +4354,7 @@ label.chk input { accent-color: var(--accent-primary); }
     try {
       const injectArgs = { workspace: ws, background: true, partial: !!partial };
       if (isCurrentEngineFontSupported()) {
-        injectArgs.rpg_font_enable = $("chk-rpg-font-enable").checked;
+        injectArgs.rpg_font_enable = $("chk-rpg-font-enable").checked && !isFontSelectionEmpty();
         injectArgs.rpg_font_preset = $("sel-rpg-font").value || "source_han_sans";
         injectArgs.rpg_font_custom = ($("inp-rpg-font-custom").value || "").trim();
         injectArgs.rpg_ui_font_preset = $("sel-rpg-font").value || "source_han_sans";
@@ -4386,6 +4414,10 @@ label.chk input { accent-color: var(--accent-primary); }
     const listEl = $("backup-list");
     if (!listEl) return;
     const arr = Array.isArray(backups) ? backups : [];
+    const btnRb = $("btn-rollback");
+    const btnRbInit = $("btn-rollback-initial");
+    if (btnRb) btnRb.disabled = !arr.length;
+    if (btnRbInit) btnRbInit.disabled = !arr.length;
     if (!arr.length) {
       listEl.innerHTML = '<div class="muted" style="font-size:12px;padding:6px 2px;">暂无历史备份，点击「备份并部署」自动生成快照</div>';
       return;
@@ -4405,6 +4437,10 @@ label.chk input { accent-color: var(--accent-primary); }
       else if (isInitial) protectBadge = '<span class="badge ok">原始备份</span>';
       else if (isLatest) protectBadge = '<span class="badge info">当前备份</span>';
 
+      const rbTitle = isInitial
+        ? "回滚到此原始备份（按顺序清理后续全部部署，还原最初原版游戏）"
+        : "回滚到此备份快照时的游戏状态（会一并清理此快照之后的部署改动）";
+
       const row = document.createElement("div");
       row.className = "backup-item";
       row.innerHTML =
@@ -4414,10 +4450,33 @@ label.chk input { accent-color: var(--accent-primary); }
           (rolled ? '<span class="badge">已回滚</span>' : '') +
           '<span class="backup-item-meta">覆盖 ' + backedCnt + ' · 新增 ' + addedCnt + '</span>' +
         '</div>' +
-        (isProtected
-          ? '<button class="btn btn-xs btn-ghost" disabled title="最开始原始备份与当前最新备份受保护，不允许删除">删除</button>'
-          : '<button class="btn btn-xs btn-danger-outline backup-del-btn" data-id="' + esc(bid) + '">删除</button>');
+        '<div class="row" style="gap:5px;flex-shrink:0;">' +
+          '<button class="btn btn-xs backup-rollback-btn" data-id="' + esc(bid) + '" title="' + esc(rbTitle) + '">回滚</button>' +
+          (isProtected
+            ? '<button class="btn btn-xs btn-ghost" disabled title="最开始原始备份与当前最新备份受保护，不允许删除">删除</button>'
+            : '<button class="btn btn-xs btn-danger-outline backup-del-btn" data-id="' + esc(bid) + '">删除</button>') +
+        '</div>';
       listEl.appendChild(row);
+    });
+
+    listEl.querySelectorAll(".backup-rollback-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const ws = $("inp-workspace").value.trim();
+        const bid = btn.dataset.id;
+        if (!ws || !bid) return;
+        btn.disabled = true;
+        try {
+          const r = await callTool("app_rollback_patch", { workspace: ws, backup_id: bid });
+          if (r.dashboard) renderDashboard(r.dashboard);
+          else await refresh();
+          const chainCnt = Array.isArray(r.rolled_back_ids) ? r.rolled_back_ids.length : 1;
+          $("deploy-log").textContent = "[已回滚] 目标备份: " + r.backup_id + "（回退 " + chainCnt + " 次，恢复 " + r.restored_files.length + "，清理 " + r.removed_files.length + "）";
+          showToast("已回滚到备份：" + bid);
+        } catch (e) {
+          btn.disabled = false;
+          showToast("回滚备份失败: " + e.message, 4000);
+        }
+      });
     });
 
     listEl.querySelectorAll(".backup-del-btn").forEach((btn) => {
@@ -4439,29 +4498,95 @@ label.chk input { accent-color: var(--accent-primary); }
     });
   }
 
+  function getDeployFontArgs() {
+    const chk = $("chk-deploy-font");
+    if (!chk || !isCurrentEngineFontSupported()) return {};
+    const uiPreset = ($("sel-rpg-font") && $("sel-rpg-font").value) || "source_han_sans";
+    const uiCustom = ($("inp-rpg-font-custom") && $("inp-rpg-font-custom").value.trim()) || "";
+    const bodyPreset = ($("sel-body-font") && $("sel-body-font").value) || "source_han_serif";
+    const bodyCustom = ($("inp-body-font-custom") && $("inp-body-font-custom").value.trim()) || "";
+    return {
+      deploy_font: !!chk.checked && !isFontSelectionEmpty(),
+      rpg_font_preset: uiPreset,
+      rpg_font_custom: uiCustom,
+      rpg_ui_font_preset: uiPreset,
+      rpg_ui_font_custom: uiCustom,
+      rpg_body_font_preset: bodyPreset,
+      rpg_body_font_custom: bodyCustom,
+    };
+  }
+  const chkDeployFontEl = $("chk-deploy-font");
+  const chkRpgFontEnableEl = $("chk-rpg-font-enable");
+  if (chkDeployFontEl && chkRpgFontEnableEl) {
+    chkDeployFontEl.addEventListener("change", () => { chkRpgFontEnableEl.checked = chkDeployFontEl.checked; });
+    chkRpgFontEnableEl.addEventListener("change", () => { chkDeployFontEl.checked = chkRpgFontEnableEl.checked; });
+  }
   $("btn-deploy-dry").addEventListener("click", async () => {
     const ws = $("inp-workspace").value.trim();
     if (!ws) return showToast("请先指定工作区");
     try {
-      const r = await callTool("app_deploy_patch", { workspace: ws, dry_run: true });
-      $("deploy-log").textContent = "[预演] 将部署 " + r.deployed_files.length + " 个文件（覆盖备份 " + r.backed_up_files.length + "，新增 " + r.added_files.length + "）-> " + r.target_game_dir;
+      const r = await callTool("app_deploy_patch", { workspace: ws, dry_run: true, ...getDeployFontArgs() });
+      const fontHint = ("deploy_font" in r) ? (r.deploy_font ? " · 含字体" : " · 不含字体") : "";
+      $("deploy-log").textContent = "[预演] 将部署 " + r.deployed_files.length + " 个文件（覆盖备份 " + r.backed_up_files.length + "，新增 " + r.added_files.length + "）" + fontHint + " -> " + r.target_game_dir;
     } catch (e) { showToast(e.message); }
   });
   $("btn-deploy").addEventListener("click", async () => {
     const ws = $("inp-workspace").value.trim();
     if (!ws) return showToast("请先指定工作区");
     try {
-      const r = await callTool("app_deploy_patch", { workspace: ws, dry_run: false });
+      const r = await callTool("app_deploy_patch", { workspace: ws, dry_run: false, ...getDeployFontArgs() });
       if (r.dashboard) renderDashboard(r.dashboard);
-      $("deploy-log").textContent = "[已部署] 备份 ID: " + r.backup_id;
-      showToast("已备份并部署补丁");
+      const fontHint = ("deploy_font" in r) ? (r.deploy_font ? "（已含字体）" : "（已停用字体并保留译文）") : "";
+      $("deploy-log").textContent = "[已部署] 备份 ID: " + r.backup_id + fontHint;
+      showToast("已备份并部署补丁" + fontHint);
     } catch (e) { showToast(e.message, 3500); }
   });
-  const FONT_SUPPORTED_ADAPTERS = new Set(["rpgmaker_rgss3", "rpgmaker_mv_mz"]);
+  const FONT_SUPPORTED_ADAPTERS = new Set(["rpgmaker_rgss3", "rpgmaker_mv_mz", "artemis_pfs"]);
+  const DUAL_FONT_SUPPORTED_ADAPTERS = new Set(["eushully_sys4", "artemis_pfs"]);
   let currentFontAdapterName = "";
 
   function isCurrentEngineFontSupported() {
     return !!currentFontAdapterName && FONT_SUPPORTED_ADAPTERS.has(currentFontAdapterName);
+  }
+
+  function isCurrentEngineDualFontSupported() {
+    return !!currentFontAdapterName && DUAL_FONT_SUPPORTED_ADAPTERS.has(currentFontAdapterName);
+  }
+
+  function isFontSelectionEmpty() {
+    const uiNone = ($("sel-rpg-font").value || "") === "none";
+    const bodyNone = isCurrentEngineDualFontSupported()
+      ? (($("sel-body-font").value || "") === "none")
+      : true;
+    return uiNone && bodyNone;
+  }
+
+  function syncFontActionInteractivity() {
+    const card = $("card-rpg-font");
+    const supported = isCurrentEngineFontSupported();
+    const emptySel = supported && isFontSelectionEmpty();
+    const chk = $("chk-rpg-font-enable");
+    const chkDeploy = $("chk-deploy-font");
+    const chkWrap = $("chk-rpg-font-enable-wrap");
+    const btn = $("btn-inject-font");
+    if (emptySel) {
+      if (chk) chk.checked = false;
+      if (chkDeploy) chkDeploy.checked = false;
+      if (card) card.dataset.fontEmptyDisabled = "1";
+    } else if (supported && card && card.dataset.fontEmptyDisabled === "1") {
+      if (chk) chk.checked = true;
+      if (chkDeploy) chkDeploy.checked = true;
+      card.dataset.fontEmptyDisabled = "";
+    }
+    const actionsDisabled = !supported || emptySel;
+    if (chk) chk.disabled = actionsDisabled;
+    if (chkDeploy) chkDeploy.disabled = actionsDisabled;
+    if (btn) btn.disabled = actionsDisabled;
+    if (chkWrap) {
+      chkWrap.style.opacity = actionsDisabled ? "0.5" : "1";
+      chkWrap.style.cursor = actionsDisabled ? "not-allowed" : "pointer";
+    }
+    updateFontBadgeText();
   }
 
   function updateFontBadgeText() {
@@ -4477,14 +4602,31 @@ label.chk input { accent-color: var(--accent-primary); }
       badge.className = "badge";
       return;
     }
+    if (isFontSelectionEmpty()) {
+      badge.textContent = "不注入";
+      badge.className = "badge";
+      return;
+    }
     if (!$("chk-rpg-font-enable").checked) {
       badge.textContent = "已关闭";
       badge.className = "badge";
       return;
     }
-    const bodyTxt = ($("sel-body-font").options[$("sel-body-font").selectedIndex]?.text || "思源宋体").split("（")[0];
+    const uiVal = $("sel-rpg-font").value || "source_han_sans";
     const uiTxt = ($("sel-rpg-font").options[$("sel-rpg-font").selectedIndex]?.text || "思源黑体").split("（")[0];
-    badge.textContent = bodyTxt + " / " + uiTxt;
+    if (isCurrentEngineDualFontSupported()) {
+      const bodyVal = $("sel-body-font").value || "source_han_serif";
+      const bodyTxt = ($("sel-body-font").options[$("sel-body-font").selectedIndex]?.text || "思源宋体").split("（")[0];
+      if (uiVal === "none") {
+        badge.textContent = "仅正文 · " + bodyTxt;
+      } else if (bodyVal === "none") {
+        badge.textContent = "仅UI · " + uiTxt;
+      } else {
+        badge.textContent = uiTxt + " / " + bodyTxt;
+      }
+    } else {
+      badge.textContent = uiTxt;
+    }
     badge.className = "badge ok";
   }
 
@@ -4493,6 +4635,7 @@ label.chk input { accent-color: var(--accent-primary); }
     if (!card) return;
     currentFontAdapterName = (mf && mf.adapter_name) ? String(mf.adapter_name) : "";
     const supported = isCurrentEngineFontSupported();
+    const dualFontSupported = isCurrentEngineDualFontSupported();
     const rf = (mf && mf.adapter_meta && mf.adapter_meta.rpg_font) || null;
     const fontCnt = (patchBreakdown && typeof patchBreakdown === "object") ? (Number(patchBreakdown.font_count) || 0) : 0;
     const fontFiles = (patchBreakdown && Array.isArray(patchBreakdown.font)) ? patchBreakdown.font : [];
@@ -4502,14 +4645,17 @@ label.chk input { accent-color: var(--accent-primary); }
       fpEl.title = fontFiles.length ? fontFiles.join("\n") : "尚未生成字体注入补丁";
     }
     if (card.dataset.wsSynced !== (wsRoot || "")) {
+      card.dataset.fontEmptyDisabled = "";
       if (rf && typeof rf === "object") {
         $("chk-rpg-font-enable").checked = rf.enabled !== false;
+        if ($("chk-deploy-font")) $("chk-deploy-font").checked = rf.enabled !== false;
         $("sel-body-font").value = rf.body_preset || "source_han_serif";
         $("inp-body-font-custom").value = rf.body_custom || "";
         $("sel-rpg-font").value = rf.ui_preset || rf.preset || "source_han_sans";
         $("inp-rpg-font-custom").value = rf.ui_custom || rf.custom || "";
       } else {
         $("chk-rpg-font-enable").checked = true;
+        if ($("chk-deploy-font")) $("chk-deploy-font").checked = true;
         $("sel-body-font").value = "source_han_serif";
         $("inp-body-font-custom").value = "";
         $("sel-rpg-font").value = "source_han_sans";
@@ -4519,8 +4665,16 @@ label.chk input { accent-color: var(--accent-primary); }
       $("inp-rpg-font-custom").style.display = $("sel-rpg-font").value === "custom" ? "inline-block" : "none";
       card.dataset.wsSynced = wsRoot || "";
     }
-    $("chk-rpg-font-enable").disabled = !supported;
-    $("btn-inject-font").disabled = !supported;
+    $("sel-body-font").disabled = !dualFontSupported;
+    $("inp-body-font-custom").disabled = !dualFontSupported;
+    const bodyRow = $("body-font-row");
+    if (bodyRow) {
+      bodyRow.style.opacity = dualFontSupported ? "1" : "0.55";
+      bodyRow.title = dualFontSupported
+        ? "当前引擎支持独立正文字体（UI 与剧情正文分开配置）"
+        : "当前引擎仅支持单一主字体（目前支持双字体：E社 AGE / Artemis Engine）";
+    }
+    if ($("deploy-font-wrap")) $("deploy-font-wrap").style.display = supported ? "inline-flex" : "none";
     const hint = $("font-unsupported-hint");
     if (hint) {
       if (currentFontAdapterName && !supported) {
@@ -4533,7 +4687,7 @@ label.chk input { accent-color: var(--accent-primary); }
         hint.style.display = "none";
       }
     }
-    updateFontBadgeText();
+    syncFontActionInteractivity();
   }
 
   // Tab 2 Collapsible Group Headers (database / scripts)
@@ -4553,16 +4707,19 @@ label.chk input { accent-color: var(--accent-primary); }
 
   $("sel-body-font").addEventListener("change", () => {
     $("inp-body-font-custom").style.display = $("sel-body-font").value === "custom" ? "inline-block" : "none";
-    updateFontBadgeText();
+    syncFontActionInteractivity();
   });
   $("sel-rpg-font").addEventListener("change", () => {
     $("inp-rpg-font-custom").style.display = $("sel-rpg-font").value === "custom" ? "inline-block" : "none";
-    updateFontBadgeText();
+    syncFontActionInteractivity();
   });
   $("chk-rpg-font-enable").addEventListener("change", updateFontBadgeText);
   $("btn-inject-font").addEventListener("click", async () => {
     if (!isCurrentEngineFontSupported()) {
       return showToast("当前引擎暂未适配字体注入功能", 3000);
+    }
+    if (isFontSelectionEmpty()) {
+      return showToast("主字体与正文字体均已设为不注入", 2500);
     }
     const ws = $("inp-workspace").value.trim();
     if (!ws) return showToast("请先指定工作区");
@@ -4571,7 +4728,9 @@ label.chk input { accent-color: var(--accent-primary); }
     const bodyCustom = ($("inp-body-font-custom").value || "").trim();
     const uiPreset = $("sel-rpg-font").value || "source_han_sans";
     const uiCustom = ($("inp-rpg-font-custom").value || "").trim();
-    if (enabled && ((bodyPreset === "custom" && !bodyCustom) || (uiPreset === "custom" && !uiCustom))) {
+    const needBodyCustom = isCurrentEngineDualFontSupported() && bodyPreset === "custom" && !bodyCustom;
+    const needUiCustom = uiPreset === "custom" && !uiCustom;
+    if (enabled && (needBodyCustom || needUiCustom)) {
       return showToast("请输入自定义字体名");
     }
     const btn = $("btn-inject-font");
@@ -4602,7 +4761,7 @@ label.chk input { accent-color: var(--accent-primary); }
       $("rpg-font-log").textContent = "[失败] " + e.message;
       showToast(e.message, 4000);
     } finally {
-      btn.disabled = !isCurrentEngineFontSupported();
+      syncFontActionInteractivity();
     }
   });
   $("btn-rollback").addEventListener("click", async () => {
@@ -4611,9 +4770,26 @@ label.chk input { accent-color: var(--accent-primary); }
     try {
       const r = await callTool("app_rollback_patch", { workspace: ws });
       if (r.dashboard) renderDashboard(r.dashboard);
-      $("deploy-log").textContent = "[已回滚] 备份 ID: " + r.backup_id + "（恢复 " + r.restored_files.length + "，清理 " + r.removed_files.length + "）";
-      showToast("已一键回滚原文件");
+      $("deploy-log").textContent = "[已回滚上次] 备份 ID: " + r.backup_id + "（恢复 " + r.restored_files.length + "，清理 " + r.removed_files.length + "）";
+      showToast("已回滚最近一次部署快照");
     } catch (e) { showToast(e.message, 3500); }
+  });
+  $("btn-rollback-initial").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws) return showToast("请先指定工作区");
+    const btn = $("btn-rollback-initial");
+    btn.disabled = true;
+    try {
+      const r = await callTool("app_rollback_patch", { workspace: ws, to_initial: true });
+      if (r.dashboard) renderDashboard(r.dashboard);
+      const chainCnt = Array.isArray(r.rolled_back_ids) ? r.rolled_back_ids.length : 1;
+      $("deploy-log").textContent = "[已还原原版] 原始快照: " + r.backup_id + "（清理 " + chainCnt + " 次部署，恢复 " + r.restored_files.length + "，移除 " + r.removed_files.length + "）";
+      showToast("已还原到最初原版游戏");
+    } catch (e) {
+      showToast(e.message, 3500);
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   // Document Selection Shortcuts + Search + Status Filter + Per-Pane Header Checkboxes
@@ -4700,6 +4876,14 @@ label.chk input { accent-color: var(--accent-primary); }
   let mxOnlyAbnormal = false;
   let mxMapsOnlyAbnormal = false;
   let mxSmallOnlyAbnormal = false;
+  let mxSplitEnabled = (() => {
+    try {
+      const saved = localStorage.getItem("gameloc_mx_split_enabled");
+      return saved === null ? true : saved !== "0";
+    } catch (_) {
+      return true;
+    }
+  })();
   let mxLastData = null;
   let mxActiveChunkKey = "";
 
@@ -4779,18 +4963,17 @@ label.chk input { accent-color: var(--accent-primary); }
     const cRev = (counts && counts.pr_reviewing) || 0;
     const cPass = (counts && counts.pr_passed) || 0;
     const cFix = (counts && counts.pr_fixed) || 0;
-    const cFail = (counts && counts.pr_failed) || 0;
-    const hasPr = (cCheck + cFlag + cRev + cPass + cFix + cFail) > 0;
-    leg.classList.toggle("show", hasPr);
-    if (hasPr) {
-      $(prefix + "-pr-checking").textContent = cCheck;
-      const flagEl = $(prefix + "-pr-flagged");
-      if (flagEl) flagEl.textContent = cFlag;
-      const revEl = $(prefix + "-pr-reviewing");
-      if (revEl) revEl.textContent = cRev;
-      $(prefix + "-pr-passed").textContent = cPass;
-      $(prefix + "-pr-fixed").textContent = cFix;
-    }
+    leg.classList.add("show");
+    const checkEl = $(prefix + "-pr-checking");
+    if (checkEl) checkEl.textContent = cCheck;
+    const flagEl = $(prefix + "-pr-flagged");
+    if (flagEl) flagEl.textContent = cFlag;
+    const revEl = $(prefix + "-pr-reviewing");
+    if (revEl) revEl.textContent = cRev;
+    const passEl = $(prefix + "-pr-passed");
+    if (passEl) passEl.textContent = cPass;
+    const fixEl = $(prefix + "-pr-fixed");
+    if (fixEl) fixEl.textContent = cFix;
   }
 
   function renderMatrix(r) {
@@ -4850,10 +5033,15 @@ label.chk input { accent-color: var(--accent-primary); }
     }
 
     const sp = scm.large_split || { enabled: false };
+    const splitToggleWrap = $("mx-split-toggle-wrap");
+    const splitToggle = $("mx-split-toggle");
+    if (splitToggleWrap) splitToggleWrap.style.display = sp.enabled ? "inline-flex" : "none";
+    if (splitToggle) splitToggle.checked = mxSplitEnabled;
+    const useSplit = !!(sp.enabled && mxSplitEnabled);
     const largeAllTotal = (scm.large_all_counts && scm.large_all_counts.total) || (scm.large_counts && scm.large_counts.total) || 0;
     $("mx-total-badge").textContent = largeAllTotal + " 块";
 
-    if (sp.enabled) {
+    if (useSplit) {
       $("mx-single-wrap").style.display = "none";
       $("mx-single-controls").style.display = "none";
       $("mx-split-wrap").style.display = "grid";
@@ -5056,6 +5244,16 @@ label.chk input { accent-color: var(--accent-primary); }
     }
   }
 
+  const mxSplitToggleEl = $("mx-split-toggle");
+  if (mxSplitToggleEl) {
+    mxSplitToggleEl.checked = mxSplitEnabled;
+    mxSplitToggleEl.addEventListener("change", () => {
+      mxSplitEnabled = !!mxSplitToggleEl.checked;
+      try { localStorage.setItem("gameloc_mx_split_enabled", mxSplitEnabled ? "1" : "0"); } catch (_) {}
+      if (mxLastData) renderMatrix(mxLastData);
+      else loadMatrix();
+    });
+  }
   $("mx-doc-select").addEventListener("change", () => { $("mx-show-all").checked = false; loadMatrix(); });
   $("mx-show-all").addEventListener("change", loadMatrix);
   $("mx-maps-doc-select").addEventListener("change", loadMatrix);
@@ -5278,9 +5476,40 @@ label.chk input { accent-color: var(--accent-primary); }
 
   $("chk-direct-through").addEventListener("change", updateRunButtonLabel);
 
+  function validateSelectedModelsEnabled(rolesToCheck) {
+    const profiles = (dashboard && dashboard.api_profiles && dashboard.api_profiles.profiles) || [];
+    const byId = new Map(profiles.map((p) => [p.id, p]));
+    const mainId = $("sel-main-api") ? $("sel-main-api").value : "";
+    const leadId = $("sel-lead-api") ? $("sel-lead-api").value : "";
+    const critiqueId = ($("sel-critique-api") && $("sel-critique-api").value) || mainId;
+    const reviewId = ($("sel-review-api") && $("sel-review-api").value) || leadId || mainId;
+    const roleMap = {
+      main: { label: "主力模型", id: mainId },
+      lead: { label: "领航模型", id: leadId },
+      critique: { label: "校对挑刺", id: critiqueId },
+      review: { label: "校对审核", id: reviewId }
+    };
+    const disabled = [];
+    (rolesToCheck || []).forEach((rk) => {
+      const item = roleMap[rk];
+      if (!item || !item.id) return;
+      const prof = byId.get(item.id);
+      if (prof && prof.enabled === false) {
+        disabled.push(item.label + "：" + (prof.name || prof.id));
+      }
+    });
+    if (disabled.length) {
+      showToast("模型已禁用（" + disabled.join("、") + "），请重新选择或启用", 4500);
+      return false;
+    }
+    return true;
+  }
+
   $("btn-run-mode-b").addEventListener("click", () => {
     const ws = $("inp-workspace").value.trim();
     if (!ws) return showToast("请先选择工作区目录");
+    const prOn = $("chk-proofread").checked || ($("chk-proofread-db") && $("chk-proofread-db").checked);
+    if (!validateSelectedModelsEnabled(prOn ? ["main", "lead", "critique", "review"] : ["main", "lead"])) return;
     const label = $("btn-run-mode-b").textContent.trim();
     ensureWorkGuideBound(label || "核心数据库锁词 / 试翻标杆", async () => {
       try {
@@ -5297,6 +5526,8 @@ label.chk input { accent-color: var(--accent-primary); }
   $("btn-approve-pilot").addEventListener("click", () => {
     const ws = $("inp-workspace").value.trim();
     if (!ws) return showToast("请先选择工作区目录");
+    const prOn = $("chk-proofread").checked || ($("chk-proofread-db") && $("chk-proofread-db").checked);
+    if (!validateSelectedModelsEnabled(prOn ? ["main", "lead", "critique", "review"] : ["main", "lead"])) return;
     ensureWorkGuideBound("批准标杆并进入全量批翻", async () => {
       try {
         await callTool("app_run_pipeline_b", buildModeBArgs(true));
@@ -5313,6 +5544,7 @@ label.chk input { accent-color: var(--accent-primary); }
   function triggerProofread(scopeKind) {
     const ws = $("inp-workspace").value.trim();
     if (!ws) return showToast("请先选择工作区目录");
+    if (!validateSelectedModelsEnabled(["critique", "review"])) return;
     const isDb = (scopeKind === "database");
     const label = isDb ? "数据库校对（代码硬检 + 挑刺 → 终审复核）" : "正文校对（初校挑刺 → 终审复核）";
     ensureWorkGuideBound(label, async () => {

@@ -202,6 +202,40 @@ class TestRpgMakerMzPlugins(unittest.TestCase):
             self.assertEqual(t1, "al_sp1\t能采到什么东西呢？".encode("utf-8"))
             self.assertEqual(t2, "mu_sp1\t快点快点\r\nal_sp4\t好期待呀！\r\n".encode("utf-8"))
 
+    def test_preview_partial_inject_only_writes_translated_docs(self) -> None:
+        from core.models import InjectOptions
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            game_dir = tmp_path / "game"
+            ws_dir = tmp_path / "ws"
+            self._build_mock_mz_game(game_dir)
+
+            adapter = create_default_registry().get("rpgmaker_mv_mz")
+            ws = GameWorkspace(ws_dir)
+            docs = adapter.extract(game_dir, ws)
+
+            # Translate ONLY db_PluginsUI (leave System, CommonEvents, PluginTalk untranslated)
+            pui_doc = next(d for d in docs if d.doc_id == "db_PluginsUI")
+            src_txt = ws.to_translate_path(pui_doc).read_text(encoding="utf-8")
+            dst_txt = ws.translated_path(pui_doc)
+            dst_txt.parent.mkdir(parents=True, exist_ok=True)
+            dst_txt.write_text(src_txt.replace("アイテム合成", "道具合成"), encoding="utf-8")
+
+            report, translated_docs = validate_workspace(ws, partial=True)
+            self.assertTrue(report.ok, f"Partial validation failed: {report.issues}")
+            self.assertEqual(list(translated_docs.keys()), ["db_PluginsUI"])
+
+            # Full mode must still reject missing docs
+            with self.assertRaises(RuntimeError):
+                adapter.inject(ws, translated_docs)
+
+            # Preview (partial=True) mode must succeed and output only js/plugins.js
+            outputs = adapter.inject(ws, translated_docs, options=InjectOptions(extra={"partial": True}))
+            out_rels = [p.relative_to(ws.patch_output_dir).as_posix() for p in outputs]
+            self.assertEqual(out_rels, ["js/plugins.js"])
+            self.assertIn("道具合成", (ws.patch_output_dir / "js" / "plugins.js").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

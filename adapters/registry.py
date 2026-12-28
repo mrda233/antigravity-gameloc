@@ -46,6 +46,7 @@ class AdapterRegistry:
 
 def create_default_registry() -> AdapterRegistry:
     """Create registry pre-populated with Phase 1 active adapters and Phase 2 slots."""
+    from .adv.artemis_pfs import ArtemisPfsAdapter
     from .adv.bgi_bsi import BgiBsiAdapter
     from .adv.eushully_sys4 import EushullySys4Adapter
     from .adv.lucifen_lpk import LucifenLpkAdapter
@@ -64,6 +65,7 @@ def create_default_registry() -> AdapterRegistry:
     reg.register(MirisDafAdapter())
     reg.register(EushullySys4Adapter())
     reg.register(LucifenLpkAdapter())
+    reg.register(ArtemisPfsAdapter())
     reg.register(TyranoAsarAdapter())
     reg.register(RpgMakerMvMzAdapter())
     reg.register(UnityAssetsAdapter())

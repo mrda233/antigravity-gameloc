@@ -17,28 +17,28 @@
 - **自动引擎探测与后端锁定**：按优先级与置信度自动识别游戏引擎，并在 `manifest.json` 锁定「谁提取谁回封」，防止跨适配器误写。
 - **`[#0001]` 锚点双线编解码**（`core/ir_codec.py`）：`03_to_translate/`（原文本线）与 `04_translated/`（译文定稿线）分离，支持多行正文、只读说话人/字段展示前缀与安全剥离。
 - **回封前硬校验熔断器**（`core/validator.py` + `core/token_guard.py`）：回封前自动检查缺文件、漏锚点、重复/未知锚点、空译文、控制符计数（`adv` / `rpg` / `unity` 三套规则）与目标编码兼容性，任一硬错误即熔断拦截写盘。
-- **双通道中文字体注入**：支持独立配置**正文字体（默认思源宋体 `Noto Serif SC`）**与**UI 字体（默认思源黑体 `Noto Sans SC`）**；工作台对所有引擎常驻展示，未适配引擎自动置灰提示，已适配的 RPG 引擎支持自动定位 `Main` 脚本前插入并拦截日文字体回退。
+- **双通道中文字体注入**：支持独立配置**主字体（UI，默认思源黑体 `Noto Sans SC`）**与**正文字体（默认思源宋体 `Noto Serif SC`）**，两侧均支持**「不注入（保留游戏原字体）」**（单侧不注入仅替换另一侧；两侧都不注入时自动取消勾选并置灰禁用注入按钮）；工作台对所有引擎常驻展示，未适配引擎自动置灰提示，目前已适配 `rpgmaker_rgss3`（`Main` 脚本前插入）、`rpgmaker_mv_mz`（`gamefont.css`/`game.css`）与双字体 `artemis_pfs`（独立 `.pfs.098` 覆盖包）。
 - **老式 ADV 引擎免转区（免 LE）GBK 补丁**：对硬编码 Shift-JIS 的 Win32 老引擎（Studio Mebius、Lucifen、Eushully AGE/SYS4 等），回封时自动产出修补后的 `.exe` 到 `05_patch_output/`（字符集 `0x80/0x01→0x86`、CRT `setlocale`、中文字体与越界兜底、双字节/半角片假名范围判定放宽、窗口标题局部修补），无需 Locale Emulator 即可原生清晰显示简体中文。
-- **预览/全量双模式回封与安全部署回滚**（`core/deployer.py`）：支持**生成预览补丁**（仅回封已译文档快速验机）与**生成全量补丁**，KPI 实时标识补丁类型；部署前支持预演（Dry-run），自动备份至 `06_game_backup/`，面板自动加载历史备份列表、支持打开备份目录与一键回滚，并**前后端双重保护最开始的原始备份与当前最新备份不可删除**。
+- **预览/全量双模式回封与安全部署回滚**（`core/deployer.py`）：支持**生成预览补丁**（仅回封已译文档快速验机）与**生成全量补丁**，KPI 实时标识补丁类型；部署前支持预演（Dry-run），自动备份至 `06_game_backup/`，面板支持**回滚上次**、**还原原版**（回到最初原始备份）以及历史备份列表**按任意快照单独回滚**，并**前后端双重保护最开始的原始备份与当前最新备份不可删除**。
 
 ### 2. 五步线性自动翻译与校对飞轮（`pipeline/` + `mcp_app/`）
 右侧边栏工作台（Antigravity 原生极简风格）提供完整的 **5 步线性流水线**、**工作区游戏原名识别/手动改名**、**作品规范绑定工作区防呆**、**规范/API 拖拽排序**与**四角色统一模型口（2×2）**：
-- **统一模型配置**：顶部集中指定 **领航模型（提炼 · 打样）**、**主力模型（数据库 · 剧情 · 小图）**、**校对挑刺（初校挑刺）**、**校对终审（复核 · 写入，与领航共用过滤顺序，可独立选用性价比更高节点）**，下方 5 个步骤以只读模型胶囊实时联动。
+- **统一模型配置**：顶部集中指定 **领航模型（提炼 · 打样）**、**主力模型（数据库 · 剧情 · 小图）**、**校对挑刺（初校挑刺）**、**校对终审（复核 · 写入，独立角色过滤，可按性价比单独选点）**，停用节点在前端自动隐藏且后端硬拦截，下方 5 个步骤以只读模型胶囊实时联动。
 - **4 档总并发动态分池**：支持 `2 / 6 / 10 / 16` 路总并发，后端自动按待翻池规模动态分配大剧情池与小碎片池路数，任一池清空后剩余并发 100% 立即支援另一池。
 
 1. **Stage 0 — 提炼作品规范 & 方案 A 术语分流**：
    - 采用隔离配额抽样（数据库锚点 + 内置图鉴/档案 + 高对话密度剧情，带 ADV `speaker_name` 白名单与 H 场景整窗降权）；
    - 自动解析第四节三列 Markdown 表格（并兼容列表兜底）与人设标题译名，过滤零歧义同形噪点词（`src == dst`），按方案 A 自动分流至术语库，并自动绑定当前工作区防错用。
 2. **Stage 1 — 数据库锁词与术语图谱**（`core/term_graph.py`）：
-   - 优先翻译 `database/`（角色名、道具、技能、状态、菜单 UI 等），构建动态术语图谱，后续剧情批翻按切片 **1-hop 动态按需注入**，避免词表膨胀；
-   - 可选开启**两段式数据库专项校对**（第一层 0 Token 代码硬检：前缀/后缀守卫、NFKC 半角假名查漏、占位行跳过；第二层约 100 条大批量 LLM 硬伤挑刺 + 终审复核写回，自动刷新术语表与图谱）。
+   - 优先翻译 `database/`（角色名/说话人 `speaker_name`、道具、技能、状态、菜单 UI 等），构建动态术语图谱，后续剧情批翻按切片 **1-hop 动态按需注入**，避免词表膨胀；
+   - **数据库校对默认开启**：两段式数据库专项校对（第一层 0 Token 代码硬检：前缀/后缀守卫、NFKC 半角假名查漏、占位行跳过；第二层约 100 条大批量 LLM 硬伤挑刺 + 终审复核写回，自动刷新术语表与图谱），且**严格在数据库批量翻译完成后、长剧情正文启动前执行**，杜绝带着错误词库跑正文。
 3. **Stage 2 — 领航标杆试翻**：
    - 抽取高密度代表性片段由领航模型试翻，支持在面板内预览与手动微调标杆，锁定整部作品的文风、人称与标点习惯。
 4. **Stage 3 — 多泳道剧情飞轮**（`pipeline/flywheel.py`）：
    - 三层 KV Cache 友好架构（固定 Layer 0 规范 + 动态术语 + 纪元滚动记忆），按 `doc_id` 物理隔离 `story_state` 与纪元历史（本篇/FD/多路线互不串戏）；
-   - **三池可折叠切片矩阵**（核心数据库 + 长剧情主池 + 小地图/短事件碎片池），实时 5 色状态方块可视化，支持失败单块重翻与断点续跑。
+   - **三池可折叠切片矩阵**（核心数据库 + 长剧情主池 + 小地图/短事件碎片池），实时 5 色状态方块与校对状态图例可视化，支持失败单块重翻、大图切片开关与断点续跑。
 5. **Stage 4 — 双模型精校与硬伤护栏**（`pipeline/runner.py`）：
-   - 支持**数据库校对**与**正文校对**独立开关与单步重跑；挑刺模型 + 终审模型双阶段复核，精简校对提示词（正文仅注入人设口吻 + 动态术语 + 硬伤规则；数据库剥离文学润色并附跨条对照证据与字段类型）；
+   - 支持**数据库校对**（默认开启，先于正文执行）与**正文校对**独立开关与单步重跑；挑刺模型 + 终审模型双阶段复核，精简校对提示词（正文仅注入人设口吻 + 动态术语 + 硬伤规则；数据库剥离文学润色并附跨条对照证据与字段类型）；
    - Python 回写校验闸门拦截控制符损坏、双写说话人、JSON 转义丢失、空转 `before==after` 与术语回退；支持无损回退与审计报告导出。
 
 ---
@@ -49,7 +49,7 @@
 
 | 类别 | 已注册适配器（按优先级） |
 | :--- | :--- |
-| **纯 Python 原生 ADV** | `bgi_bsi`（BGI/Ethornell）、`eushully_sys4`（Eushully AGE/SYS4）、`miris_daf`（Studio Mebius DAF/SNR）、`tyrano_asar`（TyranoScript）、`lucifen_lpk`（Lucifen LPK1/SOB0） |
+| **纯 Python 原生 ADV** | `bgi_bsi`（BGI/Ethornell）、`eushully_sys4`（Eushully AGE/SYS4）、`miris_daf`（Studio Mebius DAF/SNR）、`tyrano_asar`（TyranoScript）、`lucifen_lpk`（Lucifen LPK1/SOB0）、`artemis_pfs`（Artemis Engine `pf8` `.pfs`/`.ast`） |
 | **纯 Python 原生 RPG** | `rpgmaker_rgss3`（RPG Maker VX Ace）、`rpgmaker_mv_mz`（RPG Maker MV/MZ）、`unity_assets`（Unity 静态资产直改：UnityFS / TextAsset / UGUI / Mono DLL `#US`）、`unity_xunity`（Unity XUnity） |
 | **外置 CLI 桥接** | `msgtool`（Kirikiri/Artemis/CatSystem2/Majiro/WillPlus）、`vntextpatch`（RealLive/Siglus/AdvHD） |
 
@@ -74,7 +74,7 @@ antigravity-gameloc/
 ├── core/                          # 引擎无关核心层（IR/工作区/控制符守卫/熔断器/术语图谱/部署回滚）
 ├── adapters/
 │   ├── base.py & registry.py      # 适配器基类与自动路由注册表
-│   ├── adv/                       # bgi_bsi / eushully_sys4 / miris_daf / lucifen_lpk / tyrano_asar / msgtool / vntextpatch
+│   ├── adv/                       # bgi_bsi / eushully_sys4 / miris_daf / lucifen_lpk / artemis_pfs / tyrano_asar / msgtool / vntextpatch
 │   └── rpg/                       # rpgmaker_rgss (+ rgss3a / ruby_marshal) / rpgmaker_mv_mz / unity_assets / unity_text
 ├── pipeline/                      # 模式 B 五步流水线（api_client / store / flywheel / runner）
 ├── mcp_app/                       # 零依赖 MCP Server + 单文件侧边栏工作台（panel.html）

@@ -28,7 +28,9 @@ PLUGIN_ROOT_DEFAULT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT_DEFAULT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT_DEFAULT))
 
+from adapters.adv.artemis_pfs import patch_artemis_workspace_font  # noqa: E402
 from adapters.registry import create_default_registry  # noqa: E402
+from adapters.rpg.rpgmaker_mv_mz import patch_mv_mz_workspace_font  # noqa: E402
 from adapters.rpg.rpgmaker_rgss import (  # noqa: E402
     RPG_FONT_PRESETS,
     patch_rgss3_workspace_font,
@@ -811,11 +813,11 @@ class GameLocMcpServer:
         action = str(args.get("action") or "").strip().lower()
 
         if action == "font_only":
-            font_supported_adapters = {"rpgmaker_rgss3", "rpgmaker_mv_mz"}
+            font_supported_adapters = {"rpgmaker_rgss3", "rpgmaker_mv_mz", "artemis_pfs"}
             if manifest.adapter_name not in font_supported_adapters:
                 return _tool_result(
                     f"当前引擎（{manifest.adapter_name}）暂未适配字体注入功能",
-                    {"ok": False, "error": f"当前引擎（{manifest.adapter_name}）暂未适配字体注入功能（目前已适配：RPG Maker RGSS3 / MV / MZ）"},
+                    {"ok": False, "error": f"当前引擎（{manifest.adapter_name}）暂未适配字体注入功能（目前已适配：RPG Maker RGSS3 / MV / MZ、Artemis Engine）"},
                     is_error=True,
                 )
             font_enable = bool(args.get("rpg_font_enable", True))
@@ -825,6 +827,11 @@ class GameLocMcpServer:
             ui_custom = str(args.get("rpg_ui_font_custom") or args.get("rpg_font_custom") or "").strip()
             font_preset = str(args.get("rpg_font_preset") or ui_preset).strip()
             font_custom = str(args.get("rpg_font_custom") or ui_custom).strip()
+            if manifest.adapter_name == "artemis_pfs":
+                if ui_preset == "none" and body_preset == "none":
+                    font_enable = False
+            elif font_preset == "none":
+                font_enable = False
             font_chain = resolve_rpg_font_chain(font_preset, font_custom)
             font_meta_obj = {
                 "enabled": font_enable,
@@ -864,63 +871,94 @@ class GameLocMcpServer:
                 return _tool_result(msg, {**res, "label": label, "dashboard": dash})
 
             if manifest.adapter_name == "rpgmaker_mv_mz":
-                game_root = Path(manifest.game_dir) if manifest.game_dir else None
-                rel_css_candidates = [Path("fonts/gamefont.css"), Path("css/game.css"), Path("www/fonts/gamefont.css")]
-                src_css = None
-                rel_css = None
-                if game_root and game_root.is_dir():
-                    for cand in rel_css_candidates:
-                        p = game_root / cand
-                        if p.is_file():
-                            src_css = p
-                            rel_css = cand
-                            break
-                if src_css is None or rel_css is None:
+                res = patch_mv_mz_workspace_font(
+                    ws,
+                    enabled=font_enable,
+                    font_preset=font_preset,
+                    custom_font=font_custom,
+                )
+                if not res.get("ok"):
                     return _tool_result(
-                        "未在游戏目录找到 gamefont.css / game.css",
-                        {"ok": False, "error": "未找到 MV/MZ 字体样式文件（fonts/gamefont.css 或 css/game.css）"},
+                        str(res.get("error") or "未在游戏目录找到 gamefont.css / game.css"),
+                        {"ok": False, "error": str(res.get("error") or "未找到 MV/MZ 字体样式文件")},
                         is_error=True,
                     )
-                out_css = ws.patch_output_dir / rel_css
-                out_css.parent.mkdir(parents=True, exist_ok=True)
-                orig_text = src_css.read_text(encoding="utf-8-sig", errors="replace")
-                marker_start = "/* GameLoc Chinese Font Patch Start */"
-                marker_end = "/* GameLoc Chinese Font Patch End */"
-                if marker_start in orig_text and marker_end in orig_text:
-                    pre = orig_text.split(marker_start, 1)[0].rstrip()
-                    post = orig_text.split(marker_end, 1)[1].lstrip()
-                    orig_text = (pre + "\n" + post).strip() + "\n"
-                if font_enable:
-                    local_srcs = ", ".join(f'local("{fn}")' for fn in font_chain[:6])
-                    css_patch = (
-                        f"\n{marker_start}\n"
-                        f"@font-face {{\n  font-family: GameFont;\n  src: {local_srcs};\n}}\n"
-                        f"{marker_end}\n"
-                    )
-                    out_css.write_text(orig_text + css_patch, encoding="utf-8")
-                else:
-                    out_css.write_text(orig_text, encoding="utf-8")
-                font_meta_obj["output_files"] = [rel_css.as_posix()] if font_enable else []
+                font_meta_obj["output_files"] = list(res.get("output_files") or [])
                 manifest.adapter_meta["rpg_font"] = font_meta_obj
                 ws.save_manifest(manifest)
                 dash = self._build_dashboard(str(ws.root))
                 label = (font_custom if font_preset == "custom" and font_custom else (RPG_FONT_PRESETS.get(font_preset, {}).get("label") or font_preset))
+                out_files_str = ", ".join(font_meta_obj["output_files"]) if font_meta_obj["output_files"] else str(res.get("output_path") or "")
                 msg = (
-                    f"已注入 MV/MZ 字体补丁（{label}）-> {out_css}"
+                    f"已注入 MV/MZ 字体补丁（{label}）-> {out_files_str}"
                     if font_enable
-                    else f"已移除 MV/MZ 字体补丁 -> {out_css}"
+                    else f"已移除 MV/MZ 字体补丁 -> {res.get('output_path', '')}"
                 )
                 return _tool_result(
                     msg,
                     {
                         "ok": True,
                         "enabled": font_enable,
+                        "is_mz": bool(res.get("is_mz")),
                         "font_preset": font_preset,
                         "custom_font": font_custom,
                         "body_preset": body_preset,
                         "ui_preset": ui_preset,
                         "font_chain": font_chain,
-                        "output_path": str(out_css),
+                        "output_path": str(res.get("output_path") or ""),
+                        "output_files": font_meta_obj["output_files"],
+                        "label": label,
+                        "dashboard": dash,
+                    },
+                )
+
+            if manifest.adapter_name == "artemis_pfs":
+                res = patch_artemis_workspace_font(
+                    ws,
+                    enabled=font_enable,
+                    font_preset=ui_preset,
+                    custom_font=ui_custom,
+                    body_font_preset=body_preset,
+                    body_custom_font=body_custom,
+                )
+                if not res.get("ok"):
+                    return _tool_result(
+                        str(res.get("error") or "Artemis 字体补丁注入失败"),
+                        {"ok": False, "error": str(res.get("error") or "Artemis 字体补丁注入失败")},
+                        is_error=True,
+                    )
+                font_meta_obj["output_files"] = list(res.get("output_files") or [])
+                manifest.adapter_meta["rpg_font"] = font_meta_obj
+                ws.save_manifest(manifest)
+                dash = self._build_dashboard(str(ws.root))
+                ui_label = "不注入" if ui_preset == "none" else (ui_custom if ui_preset == "custom" and ui_custom else (RPG_FONT_PRESETS.get(ui_preset, {}).get("label") or ui_preset))
+                body_label = "不注入" if body_preset == "none" else (body_custom if body_preset == "custom" and body_custom else (RPG_FONT_PRESETS.get(body_preset, {}).get("label") or body_preset))
+                if ui_preset == "none" and body_preset == "none":
+                    label = "不注入"
+                elif ui_preset == "none":
+                    label = f"仅正文:{body_label}"
+                elif body_preset == "none":
+                    label = f"仅UI:{ui_label}"
+                else:
+                    label = f"UI:{ui_label} / 正文:{body_label}" if ui_label != body_label else ui_label
+                out_files_str = ", ".join(font_meta_obj["output_files"]) if font_meta_obj["output_files"] else str(res.get("output_path") or "")
+                msg = (
+                    f"已注入 Artemis 字体补丁（{label}）-> {out_files_str}"
+                    if font_enable
+                    else f"已移除 Artemis 字体补丁 -> {res.get('output_path', '')}"
+                )
+                return _tool_result(
+                    msg,
+                    {
+                        "ok": True,
+                        "enabled": font_enable,
+                        "font_preset": ui_preset,
+                        "custom_font": ui_custom,
+                        "ui_preset": ui_preset,
+                        "body_preset": body_preset,
+                        "font_file": str(res.get("font_file") or ""),
+                        "output_path": str(res.get("output_path") or ""),
+                        "output_files": font_meta_obj["output_files"],
                         "label": label,
                         "dashboard": dash,
                     },
@@ -931,8 +969,8 @@ class GameLocMcpServer:
         partial = bool(args.get("partial", False))
         background = bool(args.get("background", False))
         output_name = args.get("output_name") or None
-        inject_extra: Dict[str, Any] = {}
-        if manifest.adapter_name in ("rpgmaker_rgss3", "rpgmaker_mv_mz"):
+        inject_extra: Dict[str, Any] = {"partial": partial}
+        if manifest.adapter_name in ("rpgmaker_rgss3", "rpgmaker_mv_mz", "artemis_pfs"):
             if "rpg_font_enable" in args:
                 inject_extra["rpg_font_enable"] = bool(args.get("rpg_font_enable"))
             if args.get("rpg_font_preset") or args.get("rpg_ui_font_preset"):
@@ -1085,11 +1123,94 @@ class GameLocMcpServer:
         if not ws_str:
             return _tool_result("未指定工作区", {"ok": False, "error": "未指定工作区"}, is_error=True)
         ws = GameWorkspace(ws_str)
+        manifest = ws.load_manifest()
         target = str(args.get("target") or "").strip() or None
         dry_run = bool(args.get("dry_run", False))
+        deploy_font_applied: Optional[bool] = None
+
+        if "deploy_font" in args and manifest.adapter_name in ("rpgmaker_rgss3", "rpgmaker_mv_mz", "artemis_pfs"):
+            font_enable = bool(args.get("deploy_font"))
+            saved_font = dict(manifest.adapter_meta.get("rpg_font") or {})
+            font_preset = str(
+                args.get("rpg_font_preset")
+                or args.get("rpg_ui_font_preset")
+                or saved_font.get("preset")
+                or "source_han_sans"
+            ).strip()
+            font_custom = str(
+                args.get("rpg_font_custom")
+                if "rpg_font_custom" in args
+                else (args.get("rpg_ui_font_custom") if "rpg_ui_font_custom" in args else saved_font.get("custom", ""))
+            ).strip()
+            body_preset = str(
+                args.get("rpg_body_font_preset")
+                or saved_font.get("body_preset")
+                or "source_han_serif"
+            ).strip()
+            body_custom = str(
+                args.get("rpg_body_font_custom")
+                if "rpg_body_font_custom" in args
+                else saved_font.get("body_custom", "")
+            ).strip()
+            if manifest.adapter_name == "artemis_pfs":
+                if font_preset == "none" and body_preset == "none":
+                    font_enable = False
+            elif font_preset == "none":
+                font_enable = False
+            if not dry_run:
+                if manifest.adapter_name == "rpgmaker_mv_mz":
+                    font_res = patch_mv_mz_workspace_font(
+                        ws,
+                        enabled=font_enable,
+                        font_preset=font_preset,
+                        custom_font=font_custom,
+                    )
+                    font_outs = list(font_res.get("output_files") or []) if font_res.get("ok") else []
+                elif manifest.adapter_name == "artemis_pfs":
+                    font_res = patch_artemis_workspace_font(
+                        ws,
+                        enabled=font_enable,
+                        font_preset=font_preset,
+                        custom_font=font_custom,
+                        body_font_preset=body_preset,
+                        body_custom_font=body_custom,
+                    )
+                    font_outs = list(font_res.get("output_files") or []) if font_res.get("ok") else []
+                else:
+                    font_res = patch_rgss3_workspace_font(
+                        ws,
+                        enabled=font_enable,
+                        font_preset=font_preset,
+                        custom_font=font_custom,
+                    )
+                    out_p = Path(str(font_res.get("output_path") or ""))
+                    font_outs = []
+                    if font_enable and out_p.is_file():
+                        try:
+                            font_outs.append(out_p.relative_to(ws.patch_output_dir).as_posix())
+                        except ValueError:
+                            pass
+                saved_font.update({
+                    "enabled": font_enable,
+                    "preset": font_preset,
+                    "custom": font_custom,
+                    "ui_preset": font_preset,
+                    "ui_custom": font_custom,
+                    "body_preset": body_preset,
+                    "body_custom": body_custom,
+                    "font_chain": resolve_rpg_font_chain(font_preset, font_custom),
+                    "output_files": font_outs,
+                })
+                manifest.adapter_meta["rpg_font"] = saved_font
+                ws.save_manifest(manifest)
+            deploy_font_applied = font_enable
+
         res = deploy_patch(ws, target_game_dir=target, dry_run=dry_run)
         dash = self._build_dashboard(str(ws.root))
-        return _tool_result(f"[deploy] backup={res.backup_id}", {**res.to_dict(), "dashboard": dash})
+        payload = {**res.to_dict(), "dashboard": dash}
+        if deploy_font_applied is not None:
+            payload["deploy_font"] = deploy_font_applied
+        return _tool_result(f"[deploy] backup={res.backup_id}", payload)
 
     def tool_app_rollback_patch(self, args: Dict[str, Any]) -> Dict[str, Any]:
         ws_str = self._resolve_workspace_str(args.get("workspace"))
@@ -1097,7 +1218,8 @@ class GameLocMcpServer:
             return _tool_result("未指定工作区", {"ok": False, "error": "未指定工作区"}, is_error=True)
         ws = GameWorkspace(ws_str)
         backup_id = str(args.get("backup_id") or "").strip() or None
-        res = rollback_patch(ws, backup_id=backup_id)
+        to_initial = bool(args.get("to_initial", False))
+        res = rollback_patch(ws, backup_id=backup_id, to_initial=to_initial)
         dash = self._build_dashboard(str(ws.root))
         return _tool_result(f"[rollback] backup={res['backup_id']}", {**res, "dashboard": dash})
 
@@ -1159,8 +1281,9 @@ class GameLocMcpServer:
                 main_id=args.get("default_main_id"),
                 lead_id=args.get("default_lead_id"),
                 critique_id=args.get("default_critique_id"),
+                review_id=args.get("default_review_id"),
             )
-            return _tool_result("已更新默认领航/主力/挑刺模型", {"ok": True, "api_profiles": updated})
+            return _tool_result("已更新默认领航/主力/挑刺/审核模型", {"ok": True, "api_profiles": updated})
         if action == "test":
             pid = str(args.get("id") or "").strip()
             cfg = self.store.get_api_profile(pid)
@@ -1334,6 +1457,9 @@ class GameLocMcpServer:
                 return _tool_result("未指定工作区", {"ok": False, "error": "未指定工作区"}, is_error=True)
             ws = GameWorkspace(ws_str)
             lead_id = str(args.get("lead_api_id") or "").strip() or None
+            disabled_err = self._find_disabled_api_error([("领航模型", lead_id)])
+            if disabled_err:
+                return _tool_result(disabled_err, {"ok": False, "error": disabled_err}, is_error=True)
             lead_cfg = self.store.get_api_profile(lead_id)
             if lead_cfg is None or not lead_cfg.is_ready:
                 return _tool_result("请先在「API 与工具」中配置领航模型或主力模型。", {"ok": False, "error": "未配置可用模型"}, is_error=True)
@@ -1356,7 +1482,13 @@ class GameLocMcpServer:
             clean_content, parsed_terms = extract_markdown_glossary_tables(draft)
             split_res = split_and_apply_plan_a_glossary(ws, parsed_terms)
 
-            gid = f"work_{mf.project_name}"
+            proj_label = (
+                str(mf.project_name or "").strip()
+                or str((mf.adapter_meta or {}).get("game_title") or "").strip()
+                or (Path(mf.game_dir).name if mf.game_dir else "")
+                or ws.root.name
+            )
+            gid = f"work_{proj_label}"
             existing_w = next(
                 (w for w in self.store.list_guides().get("work_guides", []) if str(w.get("id")) == gid),
                 None,
@@ -1367,7 +1499,7 @@ class GameLocMcpServer:
             saved = self.store.upsert_guide(
                 {
                     "id": gid,
-                    "name": f"{mf.project_name}（领航自动提炼）",
+                    "name": f"{proj_label}（领航自动提炼）",
                     "scope": "work",
                     "workspace": str(ws.root),
                     "content": clean_content,
@@ -1575,6 +1707,23 @@ class GameLocMcpServer:
     # Mode B Pipeline & Proofread Execution
     # ------------------------------------------------------------------
 
+    def _find_disabled_api_error(self, checks: List[Tuple[str, Optional[str]]]) -> Optional[str]:
+        disabled_items: List[str] = []
+        seen = set()
+        for role_label, pid in checks:
+            if not pid:
+                continue
+            key = (role_label, pid)
+            if key in seen:
+                continue
+            seen.add(key)
+            enabled, display_name = self.store.get_api_profile_status(pid)
+            if not enabled:
+                disabled_items.append(f"{role_label}：{display_name or pid}")
+        if disabled_items:
+            return f"模型已禁用（{'、'.join(disabled_items)}），请重新选择或启用。"
+        return None
+
     def tool_app_run_pipeline_b(self, args: Dict[str, Any]) -> Dict[str, Any]:
         ws_str = self._resolve_workspace_str(args.get("workspace"))
         if not ws_str:
@@ -1587,6 +1736,15 @@ class GameLocMcpServer:
         pilot_id = str(args.get("pilot_api_id") or "").strip() or None
         critique_id = str(args.get("critique_api_id") or "").strip() or None
         review_id = str(args.get("review_api_id") or "").strip() or None
+        model_checks: List[Tuple[str, Optional[str]]] = [
+            ("主力模型", main_id),
+            ("领航模型", lead_id),
+        ]
+        if bool(args.get("enable_proofread", False)) or bool(args.get("proofread_database", False)):
+            model_checks.extend([("校对挑刺", critique_id), ("校对审核", review_id)])
+        disabled_err = self._find_disabled_api_error(model_checks)
+        if disabled_err:
+            return _tool_result(disabled_err, {"ok": False, "error": disabled_err}, is_error=True)
         main_cfg = self.store.get_api_profile(main_id)
         if main_cfg is None or not main_cfg.is_ready:
             return _tool_result(
@@ -1731,10 +1889,13 @@ class GameLocMcpServer:
             return _tool_result("未指定工作区", {"ok": False, "error": "未指定工作区"}, is_error=True)
         ws = GameWorkspace(ws_str)
         critique_id = str(args.get("critique_api_id") or args.get("main_api_id") or "").strip() or None
+        review_id = str(args.get("review_api_id") or args.get("lead_api_id") or "").strip() or None
+        disabled_err = self._find_disabled_api_error([("校对挑刺", critique_id), ("校对审核", review_id)])
+        if disabled_err:
+            return _tool_result(disabled_err, {"ok": False, "error": disabled_err}, is_error=True)
         main_cfg = self.store.get_api_profile(critique_id)
         if main_cfg is None or not main_cfg.is_ready:
             return _tool_result("校对挑刺模型 API 未配置", {"ok": False, "error": "校对挑刺模型 API 未配置"}, is_error=True)
-        review_id = str(args.get("review_api_id") or args.get("lead_api_id") or "").strip() or None
         lead_cfg = self.store.get_api_profile(review_id) if review_id else main_cfg
         if lead_cfg is None or not lead_cfg.is_ready:
             lead_cfg = main_cfg
@@ -2223,8 +2384,15 @@ class GameLocMcpServer:
                 return _tool_result("该切片不包含有效条目", {"ok": False, "error": "该切片不包含有效条目"}, is_error=True)
 
             use_lead = bool(args.get("use_lead", False))
-            main_cfg = self.store.get_api_profile(str(args.get("main_api_id") or "").strip() or None)
-            lead_cfg = self.store.get_api_profile(str(args.get("lead_api_id") or "").strip() or None)
+            main_id = str(args.get("main_api_id") or "").strip() or None
+            lead_id = str(args.get("lead_api_id") or "").strip() or None
+            disabled_err = self._find_disabled_api_error(
+                [("领航模型", lead_id)] if use_lead else [("主力模型", main_id)]
+            )
+            if disabled_err:
+                return _tool_result(disabled_err, {"ok": False, "error": disabled_err}, is_error=True)
+            main_cfg = self.store.get_api_profile(main_id)
+            lead_cfg = self.store.get_api_profile(lead_id)
             primary_cfg = lead_cfg if (use_lead and lead_cfg and lead_cfg.is_ready) else main_cfg
             fallback_cfg = main_cfg if use_lead else lead_cfg
             if primary_cfg is None or not primary_cfg.is_ready:
@@ -2551,7 +2719,7 @@ class GameLocMcpServer:
             {"name": "app_validate_workspace", "title": "Validate Workspace", "description": "App-only validator.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "allow_empty": {"type": "boolean"}}}, "_meta": app_only},
             {"name": "app_inject_patch", "title": "Inject Patch", "description": "App-only patch injector.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "workspace": {"type": "string"}, "output_name": {"type": "string"}, "allow_empty": {"type": "boolean"}, "partial": {"type": "boolean"}, "background": {"type": "boolean"}, "rpg_font_enable": {"type": "boolean"}, "rpg_font_preset": {"type": "string"}, "rpg_font_custom": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_deploy_patch", "title": "Deploy Patch", "description": "App-only patch deployer.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "target": {"type": "string"}, "dry_run": {"type": "boolean"}}}, "_meta": app_only},
-            {"name": "app_rollback_patch", "title": "Rollback Patch", "description": "App-only backup rollback.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "backup_id": {"type": "string"}}}, "_meta": app_only},
+            {"name": "app_rollback_patch", "title": "Rollback Patch", "description": "App-only backup rollback (latest, specific backup_id, or initial original game state).", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "backup_id": {"type": "string"}, "to_initial": {"type": "boolean"}}}, "_meta": app_only},
             {"name": "app_delete_backup", "title": "Delete Backup", "description": "App-only historical backup deletion (protects initial and latest backups).", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "backup_id": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_api_profiles", "title": "Manage API Profiles", "description": "App-only multi-API CRUD, toggle, clone, and connectivity test.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "id": {"type": "string"}, "enabled": {"type": "boolean"}, "profile": {"type": "object"}, "default_main_id": {"type": "string"}, "default_lead_id": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_style_guides", "title": "Manage Style Guides", "description": "App-only Global & Work style guides CRUD, glossary parser, Lead auto-extraction, Raw Archive re-import, and UI prefs persistence.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "id": {"type": "string"}, "scope": {"type": "string"}, "guide": {"type": "object"}, "workspace": {"type": "string"}, "game_dir": {"type": "string"}, "lead_api_id": {"type": "string"}, "global_guide_ids": {"type": "array", "items": {"type": "string"}}, "work_guide_id": {"type": "string"}, "concurrency": {"type": "integer"}, "stage_models": {"type": "object"}, "selected_doc_ids": {"type": "array", "items": {"type": "string"}}, "raw_text": {"type": "string"}, "overwrite_db": {"type": "boolean"}, "format": {"type": "string"}}}, "_meta": app_only},

@@ -1747,11 +1747,14 @@ class RpgMakerRgss3Adapter(GameAdapter):
         out_data_dir = workspace.patch_output_dir / "Data"
         out_data_dir.mkdir(parents=True, exist_ok=True)
 
+        partial = bool((options.extra if options and options.extra else {}).get("partial", False))
         docs = workspace.load_all_document_maps()
         by_file: Dict[str, List[Tuple[TextUnit, str]]] = {}
 
         for doc in docs:
             if doc.doc_id not in translated_docs:
+                if partial:
+                    continue
                 raise RuntimeError(f"缺少已校验的译文数据：doc_id={doc.doc_id}")
             uid_map = translated_docs[doc.doc_id]
             for unit in doc.units:

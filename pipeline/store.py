@@ -562,6 +562,7 @@ class GameLocStore:
             "default_main_id": profiles[0]["id"] if profiles else "",
             "default_lead_id": "",
             "default_critique_id": "",
+            "default_review_id": "",
             "profiles": profiles,
         }
 
@@ -580,8 +581,21 @@ class GameLocStore:
             "default_main_id": str(doc.get("default_main_id") or ""),
             "default_lead_id": str(doc.get("default_lead_id") or ""),
             "default_critique_id": str(doc.get("default_critique_id") or ""),
+            "default_review_id": str(doc.get("default_review_id") or ""),
             "profiles": items,
         }
+
+    def get_api_profile_status(self, profile_id: Optional[str]) -> Tuple[bool, str]:
+        """Return (is_enabled, display_name) for a profile ID; missing IDs default to (True, '')."""
+        pid = str(profile_id or "").strip()
+        if not pid:
+            return True, ""
+        doc = self._load_api_doc()
+        for raw in doc.get("profiles", []):
+            if isinstance(raw, dict) and str(raw.get("id")) == pid:
+                name = str(raw.get("name") or raw.get("model") or pid)
+                return bool(raw.get("enabled", True)), name
+        return True, ""
 
     def get_api_profile(self, profile_id: Optional[str]) -> Optional[ApiConfig]:
         doc = self._load_api_doc()
@@ -623,7 +637,7 @@ class GameLocStore:
         stored = cfg.to_storage_dict()
         roles = payload.get("roles")
         if isinstance(roles, list):
-            stored["roles"] = [str(r) for r in roles if str(r) in ("lead", "main", "critique")]
+            stored["roles"] = [str(r) for r in roles if str(r) in ("lead", "main", "critique", "review")]
         elif existing_idx >= 0 and isinstance(profiles[existing_idx].get("roles"), list):
             stored["roles"] = list(profiles[existing_idx]["roles"])
         else:
@@ -646,6 +660,8 @@ class GameLocStore:
             doc["default_lead_id"] = pid
         if payload.get("set_default_critique"):
             doc["default_critique_id"] = pid
+        if payload.get("set_default_review"):
+            doc["default_review_id"] = pid
         _atomic_write_json(self.api_profiles_path, doc)
         safe = cfg.to_safe_dict()
         safe["roles"] = stored["roles"]
@@ -701,6 +717,8 @@ class GameLocStore:
             doc["default_lead_id"] = ""
         if doc.get("default_critique_id") == profile_id:
             doc["default_critique_id"] = ""
+        if doc.get("default_review_id") == profile_id:
+            doc["default_review_id"] = ""
         _atomic_write_json(self.api_profiles_path, doc)
         return self.list_api_profiles()
 
@@ -729,6 +747,7 @@ class GameLocStore:
         main_id: Optional[str] = None,
         lead_id: Optional[str] = None,
         critique_id: Optional[str] = None,
+        review_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         doc = self._load_api_doc()
         if main_id is not None:
@@ -737,6 +756,8 @@ class GameLocStore:
             doc["default_lead_id"] = str(lead_id).strip()
         if critique_id is not None:
             doc["default_critique_id"] = str(critique_id).strip()
+        if review_id is not None:
+            doc["default_review_id"] = str(review_id).strip()
         _atomic_write_json(self.api_profiles_path, doc)
         return self.list_api_profiles()
 

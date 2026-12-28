@@ -11,6 +11,7 @@ from adapters.adv.lucifen_lpk import (
     LucifenLpkAdapter,
     Sob0Script,
     _extract_sob0_items,
+    _sob_group_key,
     build_lpk_archive,
     decrypt_lpk_content,
     encrypt_lpk_content,
@@ -23,6 +24,7 @@ from adapters.adv.lucifen_lpk import (
     serialize_sob0,
 )
 from adapters.registry import create_default_registry
+from core.models import InjectOptions
 from core.workspace import GameWorkspace
 
 
@@ -258,6 +260,44 @@ class TestLucifenLpkRoundtrip(unittest.TestCase):
             # Modified 0613_00.sob must differ and contain GBK translation
             self.assertNotEqual(out_arc.read_by_name("0613_00.sob"), sob_a)
             self.assertIn("修改后的第一条".encode("gbk"), out_arc.read_by_name("0613_00.sob"))
+
+    def test_chapter_grouping_and_partial_preview_inject(self) -> None:
+        self.assertEqual(_sob_group_key("s00_00.sob"), "chapter_s00")
+        self.assertEqual(_sob_group_key("s01_01a.sob"), "chapter_s01")
+        self.assertEqual(_sob_group_key("s03c_01a.sob"), "chapter_s03c")
+        self.assertEqual(_sob_group_key("s04_02b.sob"), "chapter_s04")
+        self.assertEqual(_sob_group_key("title.sob"), "misc")
+
+        sob_s00 = _make_synthetic_sob0()
+        sob_s01 = _make_synthetic_sob0()
+        lpk_bytes = build_lpk_archive(
+            [("s00_00.sob", sob_s00), ("s01_01a.sob", sob_s01)],
+            base_name="SCRIPT",
+        )
+        with tempfile.TemporaryDirectory() as td:
+            game_dir = Path(td) / "game"
+            ws_dir = Path(td) / "ws"
+            game_dir.mkdir()
+            (game_dir / "SCRIPT.LPK").write_bytes(lpk_bytes)
+
+            adapter = LucifenLpkAdapter()
+            ws = GameWorkspace(ws_dir)
+            docs = adapter.extract(game_dir, ws)
+            doc_ids = {d.doc_id for d in docs}
+            self.assertIn("script_chapter_s00", doc_ids)
+            self.assertIn("script_chapter_s01", doc_ids)
+
+            names_doc = next(d for d in docs if d.doc_id == "db_names")
+            only_names = {
+                "db_names": {u.uid: "测试角色名" for u in names_doc.units}
+            }
+            with self.assertRaises(RuntimeError):
+                adapter.inject(ws, only_names)
+
+            outputs = adapter.inject(ws, only_names, InjectOptions(extra={"partial": True}))
+            self.assertEqual(len(outputs), 1)
+            out_arc = parse_lpk_archive(outputs[0].read_bytes(), base_name="SCRIPT")
+            self.assertIn("测试角色名".encode("gbk"), out_arc.read_by_name("s00_00.sob"))
 
 
 if __name__ == "__main__":

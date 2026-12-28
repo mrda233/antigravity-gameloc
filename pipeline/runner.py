@@ -87,8 +87,8 @@ DB_FLYWHEEL_EPOCH_CHUNKS = 5
 MAX_CHUNK_RETRIES = 2
 MAX_CONCURRENCY = MAX_DUAL_POOL_TOTAL_LANES  # 16 (UI tiers: 2 / 6 / 10 / 16)
 PROOFREAD_CONTEXT_WINDOW = 3
-CORE_DATABASE_STEMS = frozenset({"actors", "classes", "system", "mapinfos"})
-STAGE1_WAVE1_STEMS = frozenset({"actors", "classes", "system", "mapinfos"})
+CORE_DATABASE_STEMS = frozenset({"actors", "classes", "system", "mapinfos", "names"})
+STAGE1_WAVE1_STEMS = frozenset({"actors", "classes", "system", "mapinfos", "names"})
 STAGE1_WAVE2_STEMS = frozenset({"skills", "states", "enemies"})
 STAGE1_WAVE3A_STEMS = frozenset({"weapons", "armors"})
 BULK_DB_SPLIT_THRESHOLD_UNITS = 40
@@ -1438,20 +1438,30 @@ def _build_proofread_chunks_for_doc(
     Falls back to event-aware chunking if no checkpoint entries exist for this doc.
     """
     unit_by_uid = {u.uid: u for u in doc.units}
+    is_db = doc.doc_kind == "database"
     cp_entries = [
         v
         for v in checkpoint.data.get("chunks", {}).values()
         if isinstance(v, dict)
         and v.get("doc_id") == doc.doc_id
-        and "__core#" not in str(v.get("chunk_key") or "")
+        and (is_db or "__core#" not in str(v.get("chunk_key") or ""))
     ]
     if cp_entries:
-        cp_entries.sort(key=lambda x: int(x.get("chunk_index") or 0))
+        cp_entries.sort(
+            key=lambda x: (
+                0 if "__core#" in str(x.get("chunk_key") or "") else 1,
+                int(x.get("chunk_index") or 0),
+            )
+        )
         aligned: List[Tuple[str, List[TextUnit]]] = []
         covered: set[str] = set()
         for entry in cp_entries:
             ck = str(entry.get("chunk_key") or "")
-            uids = [str(uid) for uid in (entry.get("uids") or []) if str(uid) in unit_by_uid]
+            uids = [
+                str(uid)
+                for uid in (entry.get("uids") or [])
+                if str(uid) in unit_by_uid and str(uid) not in covered
+            ]
             if ck and uids:
                 aligned.append((ck, [unit_by_uid[uid] for uid in uids]))
                 covered.update(uids)
@@ -3260,13 +3270,15 @@ def run_mode_b(
 
     if db_docs or manifest.stats.get("database_documents", 0) > 0:
         _enrich_glossary_from_translated_database(workspace)
-        if proofread_database and db_docs and not abnormal_chunks:
-            _report_progress("proofread", "启动核心数据库双模型校对（代码硬检 + 挑刺 → 领航终审）")
-            run_proofread(
+        pending_bulk_ids = {d.doc_id for d, _, _ in pending_bulk_db_docs}
+        stage1_ready_db_ids = [d.doc_id for d in db_docs if d.doc_id not in pending_bulk_ids]
+        if proofread_database and stage1_ready_db_ids and not abnormal_chunks:
+            _report_progress("proofread", "启动核心数据库双模型校对（代码硬检 + 挑刺 → 终审复核）")
+            db_pr_res = run_proofread(
                 workspace,
                 main_translator_fn=eff_critique_translator_fn,
                 lead_translator_fn=eff_review_translator_fn,
-                selected_doc_ids=[d.doc_id for d in db_docs],
+                selected_doc_ids=stage1_ready_db_ids,
                 style_guide_text=eff_style_guide,
                 target_lang=target_lang,
                 chunk_chars=chunk_chars,
@@ -3276,6 +3288,20 @@ def run_mode_b(
                 pause_event=pause_event,
                 progress_cb=lambda st: _report_progress(st["phase"], st["detail"]),
             )
+            if db_pr_res.get("paused"):
+                res = PipelineRunResult(
+                    ok=True,
+                    mode="B",
+                    state="paused",
+                    workspace=str(workspace.root),
+                    translated_docs=translated_docs_count,
+                    skipped_docs=skipped_docs_count,
+                    total_chunks=total_chunks,
+                    abnormal_chunks=abnormal_chunks,
+                    message="模式 B 已在核心数据库校对阶段安全暂停，断点已原子落盘。",
+                )
+                save_pipeline_state(workspace, res.to_dict())
+                return res
             _enrich_glossary_from_translated_database(workspace)
         glossary_pairs = _merge_glossary_pairs(
             extra_glossary_work, _load_glossary_pairs(workspace), extra_glossary_global
@@ -3553,6 +3579,37 @@ def run_mode_b(
                 _write_document_units(workspace, doc, merged_map)
 
         _enrich_glossary_from_translated_database(workspace)
+        if proofread_database and bulk_doc_by_id and not abnormal_chunks:
+            _report_progress("proofread", "启动批量数据库双模型校对（代码硬检 + 挑刺 → 终审复核）")
+            bulk_pr_res = run_proofread(
+                workspace,
+                main_translator_fn=eff_critique_translator_fn,
+                lead_translator_fn=eff_review_translator_fn,
+                selected_doc_ids=list(bulk_doc_by_id.keys()),
+                style_guide_text=eff_style_guide,
+                target_lang=target_lang,
+                chunk_chars=chunk_chars,
+                concurrency=eff_concurrency,
+                scope="database",
+                resume=resume,
+                pause_event=pause_event,
+                progress_cb=lambda st: _report_progress(st["phase"], st["detail"]),
+            )
+            if bulk_pr_res.get("paused"):
+                res = PipelineRunResult(
+                    ok=True,
+                    mode="B",
+                    state="paused",
+                    workspace=str(workspace.root),
+                    translated_docs=translated_docs_count,
+                    skipped_docs=skipped_docs_count,
+                    total_chunks=total_chunks,
+                    abnormal_chunks=abnormal_chunks,
+                    message="模式 B 已在批量数据库校对阶段安全暂停，断点已原子落盘。",
+                )
+                save_pipeline_state(workspace, res.to_dict())
+                return res
+            _enrich_glossary_from_translated_database(workspace)
         glossary_pairs = _merge_glossary_pairs(
             extra_glossary_work, _load_glossary_pairs(workspace), extra_glossary_global
         )

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from adapters.base import GameAdapter
+from adapters.rpg.rpgmaker_rgss import resolve_rpg_font_chain
 from core.ir_codec import format_anchored_text
 from core.models import (
     DetectionResult,
@@ -1088,6 +1089,7 @@ class RpgMakerMvMzAdapter(GameAdapter):
         out_data_dir = workspace.patch_output_dir / Path(rel_data_sub)
         out_data_dir.mkdir(parents=True, exist_ok=True)
 
+        partial = bool((options.extra if options and options.extra else {}).get("partial", False))
         docs = workspace.load_all_document_maps()
         by_file: Dict[str, List[Tuple[TextUnit, str]]] = {}
         by_plugins_js: Dict[str, List[Tuple[TextUnit, str]]] = {}
@@ -1095,6 +1097,8 @@ class RpgMakerMvMzAdapter(GameAdapter):
 
         for doc in docs:
             if doc.doc_id not in translated_docs:
+                if partial:
+                    continue
                 raise RuntimeError(f"缺少已校验的译文数据：doc_id={doc.doc_id}")
             uid_map = translated_docs[doc.doc_id]
             for unit in doc.units:
@@ -1150,8 +1154,151 @@ class RpgMakerMvMzAdapter(GameAdapter):
             outputs.append(out_fp)
             updated_units += len(pairs)
 
+        extra = (options.extra if options and options.extra else {}) or {}
+        saved_font = manifest.adapter_meta.get("rpg_font") or {}
+        font_enable = bool(extra["rpg_font_enable"]) if "rpg_font_enable" in extra else bool(saved_font.get("enabled", False))
+        if font_enable:
+            font_preset = str(extra.get("rpg_font_preset") or saved_font.get("preset") or "source_han_sans").strip()
+            font_custom = str(extra.get("rpg_font_custom") or saved_font.get("custom") or "").strip()
+            font_res = patch_mv_mz_workspace_font(
+                workspace,
+                enabled=True,
+                font_preset=font_preset,
+                custom_font=font_custom,
+            )
+            if font_res.get("ok"):
+                for rel_out in font_res.get("output_files") or []:
+                    fp = workspace.patch_output_dir / Path(rel_out)
+                    if fp.is_file() and fp not in outputs:
+                        outputs.append(fp)
+
         manifest.stats["last_injected_units"] = updated_units
         manifest.stats["last_output_files_count"] = len(outputs)
         manifest.stats["last_output_dir"] = str(out_data_dir)
         workspace.save_manifest(manifest, new_state="injected")
         return outputs
+
+
+def patch_mv_mz_workspace_font(
+    workspace: GameWorkspace,
+    *,
+    enabled: bool = True,
+    font_preset: Optional[str] = None,
+    custom_font: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Inject or remove Chinese font patch for RPG Maker MV (GameFont CSS) and MZ (rmmz-mainfont CSS + System.json advanced)."""
+    manifest = workspace.load_manifest()
+    game_root = Path(manifest.game_dir) if manifest.game_dir else None
+    rel_data_sub = str(manifest.adapter_meta.get("rel_data_sub", "data"))
+    font_chain = resolve_rpg_font_chain(font_preset, custom_font)
+
+    rel_css_candidates = [Path("fonts/gamefont.css"), Path("css/game.css"), Path("www/fonts/gamefont.css")]
+    src_css: Optional[Path] = None
+    rel_css: Optional[Path] = None
+    if game_root and game_root.is_dir():
+        for cand in rel_css_candidates:
+            p = game_root / cand
+            if p.is_file():
+                src_css = p
+                rel_css = cand
+                break
+    if src_css is None or rel_css is None:
+        return {
+            "ok": False,
+            "error": "未找到 MV/MZ 字体样式文件（fonts/gamefont.css 或 css/game.css）",
+            "font_chain": font_chain,
+        }
+
+    # Detect MZ by System.json advanced font fields or css/game.css
+    unpacked_sys = workspace.unpacked_dir / Path(rel_data_sub) / "System.json"
+    game_sys = (game_root / Path(rel_data_sub) / "System.json") if (game_root and game_root.is_dir()) else None
+    orig_sys_src = unpacked_sys if unpacked_sys.is_file() else (game_sys if (game_sys and game_sys.is_file()) else None)
+    out_sys = workspace.patch_output_dir / Path(rel_data_sub) / "System.json"
+
+    is_mz = rel_css.as_posix().endswith("css/game.css")
+    orig_sys_data: Optional[Dict[str, Any]] = None
+    if orig_sys_src is not None:
+        try:
+            orig_sys_data = json.loads(orig_sys_src.read_text(encoding="utf-8-sig"))
+            if isinstance(orig_sys_data, dict) and isinstance(orig_sys_data.get("advanced"), dict):
+                adv = orig_sys_data["advanced"]
+                if "mainFontFilename" in adv or "fallbackFonts" in adv:
+                    is_mz = True
+        except Exception:
+            orig_sys_data = None
+
+    out_css = workspace.patch_output_dir / rel_css
+    out_css.parent.mkdir(parents=True, exist_ok=True)
+    orig_text = src_css.read_text(encoding="utf-8-sig", errors="replace")
+    marker_start = "/* GameLoc Chinese Font Patch Start */"
+    marker_end = "/* GameLoc Chinese Font Patch End */"
+    if marker_start in orig_text and marker_end in orig_text:
+        pre = orig_text.split(marker_start, 1)[0].rstrip()
+        post = orig_text.split(marker_end, 1)[1].lstrip()
+        orig_text = (pre + "\n" + post).strip() + "\n"
+
+    output_files: List[str] = []
+    if enabled:
+        # Guard against unclosed selector blocks in game CSS (e.g. missing '}' on #_111_submit{)
+        css_no_comments = re.sub(r"/\*.*?\*/", "", orig_text, flags=re.S)
+        unclosed_braces = css_no_comments.count("{") - css_no_comments.count("}")
+        safe_orig = orig_text
+        if unclosed_braces > 0:
+            safe_orig = orig_text.rstrip() + "\n" + ("}\n" * unclosed_braces)
+        local_srcs = ", ".join(f'local("{fn}")' for fn in font_chain[:6])
+        if is_mz:
+            css_patch = (
+                f"\n{marker_start}\n"
+                f"@font-face {{\n  font-family: rmmz-mainfont;\n  src: {local_srcs};\n}}\n"
+                f"@font-face {{\n  font-family: rmmz-numberfont;\n  src: {local_srcs};\n}}\n"
+                f"@font-face {{\n  font-family: GameFont;\n  src: {local_srcs};\n}}\n"
+                f"{marker_end}\n"
+            )
+        else:
+            css_patch = (
+                f"\n{marker_start}\n"
+                f"@font-face {{\n  font-family: GameFont;\n  src: {local_srcs};\n}}\n"
+                f"{marker_end}\n"
+            )
+        out_css.write_text(safe_orig + css_patch, encoding="utf-8")
+        output_files.append(rel_css.as_posix())
+    else:
+        out_css.write_text(orig_text, encoding="utf-8")
+
+    # For RPG Maker MZ, FontManager.load("rmmz-mainfont", mainFontFilename) loads the original
+    # Japanese .woff via document.fonts.add() and shadows CSS @font-face. Clearing mainFontFilename
+    # and setting fallbackFonts guarantees complete Chinese glyph rendering.
+    if is_mz:
+        sys_target_src = out_sys if out_sys.is_file() else orig_sys_src
+        if sys_target_src is not None:
+            try:
+                sys_obj = json.loads(sys_target_src.read_text(encoding="utf-8-sig"))
+            except Exception:
+                sys_obj = None
+            if isinstance(sys_obj, dict) and isinstance(sys_obj.get("advanced"), dict):
+                adv = sys_obj["advanced"]
+                if enabled:
+                    adv["mainFontFilename"] = ""
+                    adv["numberFontFilename"] = ""
+                    fb_chain = ", ".join(f'"{fn}"' for fn in font_chain[:6])
+                    adv["fallbackFonts"] = f"{fb_chain}, Verdana, sans-serif"
+                    out_sys.parent.mkdir(parents=True, exist_ok=True)
+                    out_sys.write_text(json.dumps(sys_obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+                    rel_sys = (Path(rel_data_sub) / "System.json").as_posix()
+                    if rel_sys not in output_files:
+                        output_files.append(rel_sys)
+                elif out_sys.is_file() and isinstance(orig_sys_data, dict) and isinstance(orig_sys_data.get("advanced"), dict):
+                    orig_adv = orig_sys_data["advanced"]
+                    for k in ("mainFontFilename", "numberFontFilename", "fallbackFonts"):
+                        if k in orig_adv:
+                            adv[k] = orig_adv[k]
+                    out_sys.write_text(json.dumps(sys_obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+    return {
+        "ok": True,
+        "enabled": enabled,
+        "is_mz": is_mz,
+        "font_chain": font_chain,
+        "output_path": str(out_css),
+        "output_files": output_files,
+    }

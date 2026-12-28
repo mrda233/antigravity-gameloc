@@ -67,6 +67,7 @@ def is_low_value_work_term(src: str, dst: str, info: str = "") -> bool:
 # Short database fields that represent canonical names (characters, items, skills, maps, enemies)
 GLOSSARY_FIELD_NAMES = {
     "name",
+    "speaker_name",
     "nickname",
     "displayName",
     "display_name",

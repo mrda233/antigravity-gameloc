@@ -827,6 +827,9 @@ def _sob_group_key(sob_name: str) -> str:
     stem = Path(sob_name).stem.lower()
     if re.match(r"^\d{4}_", stem):
         return f"common_{stem[:2]}"
+    m_chap = re.match(r"^(s\d{2}[a-z]?)_", stem)
+    if m_chap:
+        return f"chapter_{m_chap.group(1)}"
     if stem.startswith("h_"):
         return "bonus_h"
     if stem.startswith("end_"):
@@ -1114,11 +1117,14 @@ class LucifenLpkAdapter(GameAdapter):
         if not src_lpk.is_file():
             raise FileNotFoundError(f"缺少原始封包备份：{src_lpk}")
 
+        partial = bool((options.extra if options and options.extra else {}).get("partial", False))
         docs = workspace.load_all_document_maps()
         speaker_map: Dict[str, str] = {}
         # Pass 1: collect speaker name translations first so Pass 2 can detect speaker-only changes
         for doc in docs:
             if doc.doc_id not in translated_docs:
+                if partial:
+                    continue
                 raise RuntimeError(f"缺少已校验的译文数据：doc_id={doc.doc_id}")
             uid_map = translated_docs[doc.doc_id]
             for unit in doc.units:
@@ -1131,11 +1137,13 @@ class LucifenLpkAdapter(GameAdapter):
         # sob_name -> body_offset -> update payload
         updates_by_sob: Dict[str, Dict[int, Dict[str, Any]]] = {}
         for doc in docs:
-            uid_map = translated_docs[doc.doc_id]
+            uid_map = translated_docs.get(doc.doc_id)
+            if uid_map is None and not partial:
+                continue
             for unit in doc.units:
                 if unit.meta.get("op") == "speaker_name":
                     continue
-                tr = uid_map[unit.uid]
+                tr = uid_map[unit.uid] if uid_map is not None else unit.source
                 orig_spk = unit.meta.get("speaker")
                 spk_changed = bool(orig_spk and speaker_map.get(orig_spk, orig_spk) != orig_spk)
                 if tr == unit.source and not spk_changed:

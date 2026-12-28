@@ -16,6 +16,7 @@
 | `18` | `miris_daf` | `adv` | `adapters/adv/miris_daf.py` | 《月陽炎 DVD Edition》（本篇 + FD） |
 | `18` | `tyrano_asar` | `adv` | `adapters/adv/tyrano_asar.py` | 《CompanyTrip》 |
 | `19` | `lucifen_lpk` | `adv` | `adapters/adv/lucifen_lpk.py` | 《SHUFFLE！Essence＋》 |
+| `20` | `artemis_pfs` | `adv` | `adapters/adv/artemis_pfs.py` | 《Princess×Princess》（Navel） |
 | `20` | `rpgmaker_mv_mz` | `rpg` | `adapters/rpg/rpgmaker_mv_mz.py` | RPG Maker MV / MZ 标准工程 |
 | `28` | `unity_assets` | `rpg` | `adapters/rpg/unity_assets.py` | 《ぐるぐる痴漢電車》（Unity 3D + Mono） |
 | `30` | `unity_xunity` | `rpg` | `adapters/rpg/unity_text.py` | Unity XUnity 工程 |
@@ -34,7 +35,7 @@
 在动手适配任意新引擎前，先对照本清单逐项核查，可省掉 80% 的实机返工：
 
 ### 1. 回封策略优先级（从最稳到次选）
-1. **散落文件覆盖优先于重打大包**：如 Eushully SYS4 根目录散落 `.BIN` 优先级高于 `DATA*.ALF` / `APPEND*.ALF`；RGSS3 改名禁用 `Game.rgss3a` 后直接读散落 `Data/*.rvdata2`。能散落覆盖就绝不重打几 GB 的资源大包。
+1. **散落文件 / 高编号差分包覆盖优先于重打大包**：如 Eushully SYS4 根目录散落 `.BIN` 优先级高于 `DATA*.ALF` / `APPEND*.ALF`；Artemis Engine 通过高编号增量覆盖包（`.pfs.099` 译文 + `.pfs.098` 独立字体）覆盖原始 `.pfs`；RGSS3 改名禁用 `Game.rgss3a` 后直接读散落 `Data/*.rvdata2`。能散落或差分覆盖就绝不重打几 GB 的资源大包。
 2. **指针表末尾追加（零字节码移动）**：如 Lucifen `SOB0`（Subtable 4 重定位）与 Eushully SYS4 `.BIN`（追加到 `code_and_strings` 末尾并仅平移 `tbl1/2/3` 头偏移）。不移动任何字节码指令与跳转目标，支持任意长度译文。
 3. **内联变长指令流 + 跳转重定位**：如 Studio Mebius `SNR\x1a`，若文本内联在字节码中，必须同步重定位所有跳转/分支指令的目标偏移。
 4. **每次回封必须立即反解析自检**：写出 `05_patch_output/` 前立刻用自己的解析器 `parse_*` 校验一遍，杜绝写出损坏二进制。
@@ -153,11 +154,28 @@
 
 ---
 
-### 7. `tyrano_asar` / `rpgmaker_mv_mz` / `unity_xunity` & 外置 CLI 桥接
+### 7. `artemis_pfs` — Artemis Engine（`pf8` `.pfs` / Lua `.ast`，ADV）
+- **实机验证**：《Princess×Princess》（Navel，Ver1.02，14 文档 / 27,971 条，支持预览补丁、全量补丁与独立双字体补丁）。
+- **底层格式**：
+  - `pf8` 归档链（`<base>.pfs` + `.pfs.000/.001/.010/.020...`），尾部索引表 + SHA-1 派生 XOR 内容加解密，编号越大的 `.pfs.NNN` 挂载优先级越高；
+  - UTF-8 Lua 表格式剧本 `.ast`（`text.ja` 段落数组、振假名 `rt2`、说话人 `name`、选项 `select`、场景/标题名）；
+  - 字体映射表 `system/table/list_windows.tbl`（4 个独立字体槽：`font01`/`font02` 负责 UI 菜单/选项/帮助，`font03`/`font04` 负责剧情正文/人名/回顾/弹窗）。
+- **提取与回封思路**：
+  - 去重提取说话人至 `db_names`（`field_name="speaker_name"`，纳入核心数据库锁词与数据库专项校对），按路线/章节自动归组 `.ast` 脚本；
+  - 回封从 `01_unpacked/` 读取原件，按精确字节偏移（`span`）原地替换 Lua 字符串与 `ja` 段落，打包为轻量级高编号增量包 `<base>.pfs.099`（无需重打数 GB 原包），原生支持 `partial=True`（预览补丁）；
+  - **独立双字体注入**（`<base>.pfs.098`）：支持 UI（`font01`/`font02` → `font/gameloc_ui.<ext>`）与正文（`font03`/`font04` → `font/gameloc_body.<ext>`）分开配置（同字体自动去重为 `gameloc_cn.<ext>`），并支持单侧选择「不注入」以仅替换 UI 或仅替换正文。
+- **关键避坑点**：
+  1. **`project_name` 与领航提炼 ID 回退**：创建 `ProjectManifest` 必须填充 `project_name`（同时 `mcp_server.py` 的 `auto_extract` 对空名回退 `game_title` / 工作区目录名），避免多部 Artemis 作品撞车到空 ID `work_`。
+  2. **`.pfs.099` 与 `.pfs.098` 覆盖优先级**：高编号 `.pfs.099` 优先级高于 `.pfs.098`；若旧版 `.pfs.099` 曾夹带过 `system/table/list_windows.tbl`，会盖掉 `.pfs.098` 的字体表，需重新生成一份不含 `list_windows.tbl` 的 `.pfs.099`（后续可由字体注入自动剔除旧表）。
+  3. **UTF-8 原生引擎无需免转区 EXE 补丁**：Artemis 剧本原生 UTF-8，无需 Shift-JIS/GBK 编码转换，重点解决原包 `GenJyuuGothic` 缺简中字形问题。
+
+---
+
+### 8. `tyrano_asar` / `rpgmaker_mv_mz` / `unity_xunity` & 外置 CLI 桥接
 - **`tyrano_asar`**：支持 Electron `resources/app.asar` 流式重打包与散落 `.ks` 剧本（实测《CompanyTrip》）。
-- **`rpgmaker_mv_mz`**：支持 MV（`www/data/*.json`）与 MZ（`data/*.json`），含 MZ 事件码 `101` 说话人与 `401` 多行对话重排。
+- **`rpgmaker_mv_mz`**：支持 MV（`www/data/*.json`）与 MZ（`data/*.json`），含 MZ 事件码 `101` 说话人、`401` 多行对话重排与 `gamefont.css`/`game.css` 中文字体注入。
 - **`unity_xunity`**：与 `XUnity.AutoTranslator` 映射表双向对接。
-- **`msgtool` / `vntextpatch`**：桥接开源 CLI 工具覆盖 Kirikiri / Artemis / CatSystem2 / Majiro / WillPlus / RealLive / Siglus / AdvHD。
+- **`msgtool` / `vntextpatch`**：桥接开源 CLI 工具覆盖 Kirikiri / CatSystem2 / Majiro / WillPlus / RealLive / Siglus / AdvHD。
 
 ---
 
