@@ -187,4 +187,5 @@
 5. **安全回封 `inject(workspace, translated_docs, options)` 与注册**：
    - 首行调用 `workspace.assert_adapter_locked(self.name)`；
    - 从 `workspace.unpacked_dir` 读取干净原件回填并写出到 `workspace.patch_output_dir`，写出前执行反解析自检；
+   - **补丁产物三分类规范**：`05_patch_output/` 产物统一按 **译文补丁**（剧本/数据库/资源封包）、**程序补丁**（免转区 `.exe` / `.dll` 等）与 **字体注入补丁**（`gamefont.css` / 字体文件 / `adapter_meta.rpg_font.output_files`）三类口径统计，程序与字体补丁严禁依赖可能已被部署覆盖的 `game_dir` 原文件；
    - 注册到 `adapters/registry.py` 的 `create_default_registry()`，补充双向单测，并**同步把新引擎的适配思路与避坑点追加到本文档**。

@@ -848,8 +848,8 @@ label.chk input { accent-color: var(--accent-primary); }
           </div>
           <div class="kpi">
             <div class="kpi-top"><span class="lbl">补丁产出</span></div>
-            <div class="val" id="kpi-patches">0</div>
-            <div class="kpi-sub">输出至 05_patch_output</div>
+            <div class="val" id="kpi-patches" style="font-size:15px;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;"><span>译文 0</span><span class="muted-sm" style="font-weight:400;">·</span><span>程序 0</span></div>
+            <div class="kpi-sub" id="kpi-patches-sub">译文补丁 / 程序补丁</div>
           </div>
           <div class="kpi">
             <div class="kpi-top"><span class="lbl">补丁类型</span></div>
@@ -945,6 +945,7 @@ label.chk input { accent-color: var(--accent-primary); }
           </div>
           <div class="meta-strip">
             <span id="rpg-font-log" class="mono">正文默认思源宋体、UI 默认思源黑体；已适配引擎支持回封自动注入或单独注入。</span>
+            <span id="font-patch-count" class="mono" style="flex-shrink:0;">字体注入补丁：0</span>
           </div>
         </div>
       </div>
@@ -1965,12 +1966,15 @@ label.chk input { accent-color: var(--accent-primary); }
     wrap.style.display = isBgi ? "inline-flex" : "none";
   }
 
-  function updateKpiDisplay(readyDocs, totalDocs, trUnits, totalUnits, patchCount, modeRaw) {
+  function updateKpiDisplay(readyDocs, totalDocs, trUnits, totalUnits, patchCount, modeRaw, patchBreakdown) {
     const rDocs = Number(readyDocs) || 0;
     const tDocs = Number(totalDocs) || 0;
     const rUnits = Number(trUnits) || 0;
     const tUnits = Number(totalUnits) || 0;
     const pCnt = Number(patchCount) || 0;
+    const bd = (patchBreakdown && typeof patchBreakdown === "object") ? patchBreakdown : null;
+    const textCnt = bd ? (Number(bd.text_count) || 0) : pCnt;
+    const progCnt = bd ? (Number(bd.program_count) || 0) : 0;
     const docPct = tDocs > 0 ? Math.min(100, Math.round((rDocs / tDocs) * 100)) : 0;
     const unitPct = tUnits > 0 ? Math.min(100, Math.round((rUnits / tUnits) * 100)) : 0;
 
@@ -1994,11 +1998,28 @@ label.chk input { accent-color: var(--accent-primary); }
       $("kpi-units-bar").classList.toggle("in-progress", unitPct < 100 || tUnits === 0);
     }
 
-    $("kpi-patches").textContent = pCnt > 0 ? (pCnt + " 个文件") : "0";
+    const kpiPatchesEl = $("kpi-patches");
+    if (kpiPatchesEl) {
+      kpiPatchesEl.innerHTML =
+        '<span>译文 ' + textCnt + '</span>' +
+        '<span class="muted-sm" style="font-weight:400;">·</span>' +
+        '<span>程序 ' + progCnt + '</span>';
+      if (bd) {
+        const parts = [];
+        if (Array.isArray(bd.text) && bd.text.length) parts.push("译文补丁(" + bd.text.length + "): " + bd.text.slice(0, 8).join(", ") + (bd.text.length > 8 ? " ..." : ""));
+        if (Array.isArray(bd.program) && bd.program.length) parts.push("程序补丁(" + bd.program.length + "): " + bd.program.join(", "));
+        kpiPatchesEl.title = parts.join("\n") || "05_patch_output 暂无补丁";
+      } else {
+        kpiPatchesEl.title = "";
+      }
+    }
+    if ($("kpi-patches-sub")) {
+      $("kpi-patches-sub").textContent = (textCnt + progCnt) > 0 ? "输出至 05_patch_output" : "译文补丁 / 程序补丁";
+    }
     const pill = $("kpi-patch-type");
     const sub = $("kpi-patch-type-sub");
     if (pill) {
-      if (pCnt <= 0) {
+      if ((textCnt + progCnt) <= 0 && pCnt <= 0) {
         pill.textContent = "—";
         pill.className = "badge";
         if (sub) sub.textContent = "尚未生成补丁";
@@ -3266,17 +3287,19 @@ label.chk input { accent-color: var(--accent-primary); }
       syncSaveWsButtonState();
       updateBgiOptionVisibility(mf.adapter_name);
       const patchCount = (prog.patch_files || []).length;
+      const patchBd = prog.patch_breakdown || null;
       updateKpiDisplay(
         prog.ready_docs,
         prog.total_docs,
         prog.translated_units,
         prog.total_units,
         patchCount,
-        mf.stats && mf.stats.last_patch_mode
+        mf.stats && mf.stats.last_patch_mode,
+        patchBd
       );
 
       // Font injection card (visible for all engines; disabled with hint if adapter not yet adapted)
-      syncFontCardState(mf, wsInfo.workspace);
+      syncFontCardState(mf, wsInfo.workspace, patchBd);
 
       const docs = wsInfo.documents || [];
       cachedDocsList = docs;
@@ -3348,9 +3371,16 @@ label.chk input { accent-color: var(--accent-primary); }
         $("validate-issues").textContent = "";
         $("validate-issues").style.display = "none";
       }
+      const patchBd = (wsInfo && wsInfo.progress && wsInfo.progress.patch_breakdown) ? wsInfo.progress.patch_breakdown : null;
       const patchCnt = (wsInfo && wsInfo.progress && Array.isArray(wsInfo.progress.patch_files)) ? wsInfo.progress.patch_files.length : 0;
       if ($("inject-progress-text")) {
-        $("inject-progress-text").textContent = patchCnt > 0 ? ("当前工作区已产出补丁：" + patchCnt + " 个文件") : "";
+        if (patchBd && (patchBd.text_count + patchBd.program_count) > 0) {
+          $("inject-progress-text").textContent =
+            "当前补丁：译文补丁 " + patchBd.text_count + " 个 · 程序补丁 " + patchBd.program_count + " 个" +
+            (patchBd.font_count > 0 ? ("（另含字体注入补丁 " + patchBd.font_count + " 个）") : "");
+        } else {
+          $("inject-progress-text").textContent = patchCnt > 0 ? ("当前工作区已产出补丁：" + patchCnt + " 个文件") : "";
+        }
       }
       const backupsArr = d.backups || [];
       if ($("deploy-log")) {
@@ -3665,6 +3695,8 @@ label.chk input { accent-color: var(--accent-primary); }
       document.querySelectorAll(".pane").forEach((p) => p.classList.remove("active"));
       btn.classList.add("active");
       $("pane-" + btn.dataset.tab).classList.add("active");
+      const contentEl = document.querySelector(".content");
+      if (contentEl) contentEl.scrollTop = 0;
       if (btn.dataset.tab === "translate" && mxLastData) {
         requestAnimationFrame(() => renderMatrix(mxLastData));
       }
@@ -4456,12 +4488,19 @@ label.chk input { accent-color: var(--accent-primary); }
     badge.className = "badge ok";
   }
 
-  function syncFontCardState(mf, wsRoot) {
+  function syncFontCardState(mf, wsRoot, patchBreakdown) {
     const card = $("card-rpg-font");
     if (!card) return;
     currentFontAdapterName = (mf && mf.adapter_name) ? String(mf.adapter_name) : "";
     const supported = isCurrentEngineFontSupported();
     const rf = (mf && mf.adapter_meta && mf.adapter_meta.rpg_font) || null;
+    const fontCnt = (patchBreakdown && typeof patchBreakdown === "object") ? (Number(patchBreakdown.font_count) || 0) : 0;
+    const fontFiles = (patchBreakdown && Array.isArray(patchBreakdown.font)) ? patchBreakdown.font : [];
+    const fpEl = $("font-patch-count");
+    if (fpEl) {
+      fpEl.textContent = "字体注入补丁：" + (fontCnt > 0 ? (fontCnt + " 个") : "0");
+      fpEl.title = fontFiles.length ? fontFiles.join("\n") : "尚未生成字体注入补丁";
+    }
     if (card.dataset.wsSynced !== (wsRoot || "")) {
       if (rf && typeof rf === "object") {
         $("chk-rpg-font-enable").checked = rf.enabled !== false;

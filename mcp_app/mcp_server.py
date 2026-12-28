@@ -844,6 +844,14 @@ class GameLocMcpServer:
                     font_preset=font_preset,
                     custom_font=font_custom,
                 )
+                out_p = Path(str(res.get("output_path") or ""))
+                font_outs: List[str] = []
+                if font_enable and out_p.is_file():
+                    try:
+                        font_outs.append(out_p.relative_to(ws.patch_output_dir).as_posix())
+                    except ValueError:
+                        pass
+                font_meta_obj["output_files"] = font_outs
                 manifest.adapter_meta["rpg_font"] = font_meta_obj
                 ws.save_manifest(manifest)
                 dash = self._build_dashboard(str(ws.root))
@@ -892,6 +900,7 @@ class GameLocMcpServer:
                     out_css.write_text(orig_text + css_patch, encoding="utf-8")
                 else:
                     out_css.write_text(orig_text, encoding="utf-8")
+                font_meta_obj["output_files"] = [rel_css.as_posix()] if font_enable else []
                 manifest.adapter_meta["rpg_font"] = font_meta_obj
                 ws.save_manifest(manifest)
                 dash = self._build_dashboard(str(ws.root))
@@ -1233,9 +1242,23 @@ class GameLocMcpServer:
             if not target_g:
                 return _tool_result("未找到指定规范", {"ok": False, "error": "未找到指定规范"}, is_error=True)
             raw_path_str = str(target_g.get("raw_archive_path") or "").strip()
-            if not raw_path_str:
+            raw_p: Optional[Path] = Path(raw_path_str) if raw_path_str else None
+            ws_str = self._resolve_workspace_str(args.get("workspace") or target_g.get("workspace"))
+            if (raw_p is None or not raw_p.is_file()) and ws_str:
+                fallback_p = GameWorkspace(ws_str).extracted_dir / "lead_guide_raw.md"
+                if fallback_p.is_file():
+                    raw_p = fallback_p
+                    # Auto-heal stale raw_archive_path after workspace relocation
+                    if str(raw_p) != raw_path_str:
+                        try:
+                            self.store.upsert_guide(
+                                scope=scope,
+                                payload={**target_g, "raw_archive_path": str(raw_p)},
+                            )
+                        except Exception:
+                            pass
+            if raw_p is None:
                 return _tool_result("该规范暂无领航原始返回留档", {"ok": False, "error": "该规范暂无领航原始返回留档"}, is_error=True)
-            raw_p = Path(raw_path_str)
             if not raw_p.is_file():
                 return _tool_result(f"原始留档文件不存在：{raw_p}", {"ok": False, "error": f"文件不存在：{raw_p}", "path": str(raw_p)}, is_error=True)
             text = raw_p.read_text(encoding="utf-8", errors="replace")
@@ -1262,7 +1285,7 @@ class GameLocMcpServer:
             raw_p: Optional[Path] = Path(raw_path_str) if raw_path_str else None
             ws: Optional[GameWorkspace] = GameWorkspace(ws_str) if ws_str else None
 
-            if raw_p is None and ws is not None:
+            if (raw_p is None or not raw_p.parent.exists()) and ws is not None:
                 ws.extracted_dir.mkdir(parents=True, exist_ok=True)
                 raw_p = ws.extracted_dir / "lead_guide_raw.md"
             if raw_p is not None:

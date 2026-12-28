@@ -1473,6 +1473,29 @@ class TestPhase57DualPoolAndWaves(unittest.TestCase):
             with self.assertRaises(ValueError):
                 delete_backup(ws, "20261228_100003_0003")
 
+    def test_19_classify_patch_files_three_buckets(self) -> None:
+        from pipeline.runner import classify_patch_files
+
+        files = [
+            "scenario.arc",
+            "scenari2.arc",
+            "tukikage.exe",
+            "tuki_fun.exe",
+            "Data/Scripts.rvdata2",
+            "fonts/gamefont.css",
+            "fonts/NotoSansSC.otf",
+        ]
+        bd = classify_patch_files(
+            files,
+            adapter_meta={"rpg_font": {"enabled": True, "output_files": ["Data/Scripts.rvdata2"]}},
+        )
+        self.assertEqual(bd["text_count"], 2)
+        self.assertEqual(bd["program_count"], 2)
+        self.assertEqual(bd["font_count"], 3)
+        self.assertEqual(bd["text"], ["scenario.arc", "scenari2.arc"])
+        self.assertEqual(bd["program"], ["tukikage.exe", "tuki_fun.exe"])
+        self.assertEqual(bd["font"], ["Data/Scripts.rvdata2", "fonts/gamefont.css", "fonts/NotoSansSC.otf"])
+
 
 if __name__ == "__main__":
     unittest.main()

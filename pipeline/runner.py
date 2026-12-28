@@ -2573,6 +2573,56 @@ def reset_workspace_translation(workspace: GameWorkspace, scope: str) -> Dict[st
     }
 
 
+_PROGRAM_PATCH_EXTS = {".exe", ".dll", ".so", ".dylib"}
+_FONT_PATCH_EXTS = {".ttf", ".otf", ".ttc", ".woff", ".woff2"}
+
+
+def classify_patch_files(
+    patch_files: List[str],
+    adapter_meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Classify 05_patch_output/ relative POSIX paths into three buckets:
+    - text: translated script/database/asset archives (.arc, .bin, .rvdata2, .assets, .json, etc.)
+    - program: executable/binary runtime patches (.exe, .dll, etc.)
+    - font: font-injection patches (recorded font output_files, gamefont.css, .ttf/.otf/.woff*, etc.)
+    """
+    explicit_font: set[str] = set()
+    if isinstance(adapter_meta, dict):
+        rf = adapter_meta.get("rpg_font")
+        if isinstance(rf, dict):
+            raw_outs = rf.get("output_files")
+            if isinstance(raw_outs, list):
+                for item in raw_outs:
+                    norm = str(item or "").replace("\\", "/").strip().lower()
+                    if norm:
+                        explicit_font.add(norm)
+
+    text_files: List[str] = []
+    program_files: List[str] = []
+    font_files: List[str] = []
+
+    for rel in patch_files:
+        norm = str(rel or "").replace("\\", "/").strip()
+        low = norm.lower()
+        suffix = Path(low).suffix
+        if low in explicit_font or suffix in _FONT_PATCH_EXTS or low.endswith("/gamefont.css") or low == "gamefont.css":
+            font_files.append(norm)
+        elif suffix in _PROGRAM_PATCH_EXTS:
+            program_files.append(norm)
+        else:
+            text_files.append(norm)
+
+    return {
+        "text": text_files,
+        "program": program_files,
+        "font": font_files,
+        "text_count": len(text_files),
+        "program_count": len(program_files),
+        "font_count": len(font_files),
+    }
+
+
 def get_workspace_overview(workspace: GameWorkspace) -> Dict[str, Any]:
     """Build a detailed document-by-document progress snapshot for CLI / MCP UI."""
     manifest = workspace.load_manifest()
@@ -2620,6 +2670,7 @@ def get_workspace_overview(workspace: GameWorkspace) -> Dict[str, Any]:
         if workspace.patch_output_dir.is_dir()
         else []
     )
+    patch_breakdown = classify_patch_files(patch_files, manifest.adapter_meta)
 
     proofread_path = workspace.root / PROOFREAD_REPORT_FILENAME
     proofread_report = None
@@ -2638,6 +2689,7 @@ def get_workspace_overview(workspace: GameWorkspace) -> Dict[str, Any]:
             "total_units": total_units,
             "translated_units": translated_units,
             "patch_files": patch_files,
+            "patch_breakdown": patch_breakdown,
         },
         "documents": doc_items,
         "pipeline_state": load_pipeline_state(workspace),
