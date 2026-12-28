@@ -55,6 +55,7 @@ def create_default_registry() -> AdapterRegistry:
     from .adv.vntextpatch import VNTextPatchAdapter
     from .rpg.rpgmaker_mv_mz import RpgMakerMvMzAdapter
     from .rpg.rpgmaker_rgss import RpgMakerRgss3Adapter
+    from .rpg.unity_assets import UnityAssetsAdapter
     from .rpg.unity_text import UnityXUnityAdapter
 
     reg = AdapterRegistry()
@@ -65,6 +66,7 @@ def create_default_registry() -> AdapterRegistry:
     reg.register(LucifenLpkAdapter())
     reg.register(TyranoAsarAdapter())
     reg.register(RpgMakerMvMzAdapter())
+    reg.register(UnityAssetsAdapter())
     reg.register(UnityXUnityAdapter())
     reg.register(MsgToolAdapter())
     reg.register(VNTextPatchAdapter())

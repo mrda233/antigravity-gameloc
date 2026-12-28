@@ -53,24 +53,75 @@ DEFAULT_TINY_EPOCH_MAX_CHARS = 16000
 DEFAULT_TINY_EPOCH_MAX_CHUNKS = 24
 DEFAULT_SEAM_TAIL_LINES = 5
 MAX_CHUNK_RETRIES = 2
-MAX_DUAL_POOL_TOTAL_LANES = 10
+MAX_DUAL_POOL_TOTAL_LANES = 16
+CONCURRENCY_TIERS = (2, 6, 10, 16)
+DEFAULT_CONCURRENCY = 6
 
 
-def resolve_dual_pool_lanes(concurrency: int, *, enable_dual_pool: bool = True) -> Tuple[int, int]:
+def normalize_concurrency_tier(value: Any, *, default: int = DEFAULT_CONCURRENCY) -> int:
     """
-    Map user concurrency tier (1, 2, 4, 8) to `(large_lanes, small_lanes)` with total <= 10:
-      - 1 -> (1, 1)  [2 total]
-      - 2 -> (2, 1)  [3 total]
-      - 4 -> (4, 2)  [6 total]
-      - 8 -> (8, 2)  [10 total]
-    When `enable_dual_pool=False`, returns `(clamped_concurrency, 0)`.
+    Normalize persisted or user-supplied concurrency into the 4 standard UI tiers
+    (2 / 6 / 10 / 16) while preserving backward compatibility with legacy tiers
+    (1 -> 2, 2 -> 2, 4 -> 6, 8 -> 10).
     """
-    large = max(1, min(8, int(concurrency or 1)))
-    if not enable_dual_pool:
-        return large, 0
-    small = 1 if large <= 2 else 2
-    if large + small > MAX_DUAL_POOL_TOTAL_LANES:
-        small = max(0, MAX_DUAL_POOL_TOTAL_LANES - large)
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return default
+    if n <= 0:
+        return default
+    if n <= 2:
+        return 2
+    if n <= 6:
+        return 6
+    if n <= 10:
+        return 10
+    return 16
+
+
+def resolve_dual_pool_lanes(
+    concurrency: int,
+    *,
+    enable_dual_pool: bool = True,
+    large_pending: Optional[int] = None,
+    small_pending: Optional[int] = None,
+) -> Tuple[int, int]:
+    """
+    Dynamically allocate total concurrency `N` (1..16, UI tiers 2 / 6 / 10 / 16)
+    between `(large_workers, small_workers)`:
+      - When `enable_dual_pool=False` or `N == 1`: returns `(N, 0)`.
+      - When both pools have pending tasks (or pending counts unspecified):
+          `small_workers = min(max(1, N // 4), small_pending)` (capped to `N - 1`)
+          `large_workers = max(1, N - small_workers)`
+        Examples (when both pools have work):
+          * N=2  -> (1, 1)
+          * N=6  -> (5, 1)
+          * N=10 -> (8, 2)
+          * N=16 -> (12, 4)
+      - When either pool has 0 pending tasks, 100% of workers go to the other pool.
+      - At runtime, any lane whose home pool empties immediately steals batches from
+        the peer pool so 100% of concurrency stays utilized.
+    """
+    total = max(1, min(MAX_DUAL_POOL_TOTAL_LANES, int(concurrency or 1)))
+    if not enable_dual_pool or total == 1:
+        return total, 0
+
+    if small_pending is not None and small_pending <= 0:
+        eff_large = min(total, large_pending) if (large_pending is not None and large_pending > 0) else total
+        return max(1, eff_large), 0
+    if large_pending is not None and large_pending <= 0:
+        eff_small = min(total, small_pending) if (small_pending is not None and small_pending > 0) else total
+        return 0, max(1, eff_small)
+
+    base_small = max(1, total // 4)
+    if small_pending is not None:
+        small = min(base_small, int(small_pending), total - 1)
+    else:
+        small = min(base_small, total - 1)
+    small = max(0, small)
+    large = max(1, total - small)
+    if large + small > total:
+        small = max(0, total - large)
     return large, small
 
 _FENCE_RE = re.compile(r"^\s*```[a-zA-Z0-9_-]*\s*\n(.*?)\n```\s*$", re.S)
@@ -1479,10 +1530,15 @@ class FlywheelExecutor:
             return True
 
         if self.enable_dual_pool:
-            # Dual-Pool Dynamic Work-Stealing Scheduler (1+1 / 2+1 / 4+2 / 8+2, total <= 10)
-            large_lanes, small_lanes = resolve_dual_pool_lanes(self.concurrency, enable_dual_pool=True)
+            # Dual-Pool Dynamic Work-Stealing Scheduler (total N in 1..16; UI tiers 2 / 6 / 10 / 16)
             large_q: deque[EpochBatch] = deque(b for b in batches if b.pool != "small")
             small_q: deque[EpochBatch] = deque(b for b in batches if b.pool == "small")
+            large_lanes, small_lanes = resolve_dual_pool_lanes(
+                self.concurrency,
+                enable_dual_pool=True,
+                large_pending=len(large_q),
+                small_pending=len(small_q),
+            )
             q_lock = threading.Lock()
 
             lane_specs: List[Tuple[int, str]] = []

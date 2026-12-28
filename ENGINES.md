@@ -17,6 +17,7 @@
 | `18` | `tyrano_asar` | `adv` | `adapters/adv/tyrano_asar.py` | 《CompanyTrip》 |
 | `19` | `lucifen_lpk` | `adv` | `adapters/adv/lucifen_lpk.py` | 《SHUFFLE！Essence＋》 |
 | `20` | `rpgmaker_mv_mz` | `rpg` | `adapters/rpg/rpgmaker_mv_mz.py` | RPG Maker MV / MZ 标准工程 |
+| `28` | `unity_assets` | `rpg` | `adapters/rpg/unity_assets.py` | 《ぐるぐる痴漢電車》（Unity 3D + Mono） |
 | `30` | `unity_xunity` | `rpg` | `adapters/rpg/unity_text.py` | Unity XUnity 工程 |
 
 ### 2. 外置 CLI 桥接适配器（按需放入 `bin/<family>/` 或系统 `PATH`）
@@ -138,7 +139,21 @@
 
 ---
 
-### 6. `tyrano_asar` / `rpgmaker_mv_mz` / `unity_xunity` & 外置 CLI 桥接
+### 6. `unity_assets` — Unity 静态资产直改（RPG / 3D）
+- **实机验证**：《ぐるぐる痴漢電車》（Unity 3D + Mono，17 文档 / 12,337 条，支持预览补丁与全量补丁）。
+- **底层格式**：
+  - `*_Data/` 下的 `SerializedFile`（`resources.assets`、`sharedassets*.assets`、`level*`）及 `UnityFS` 块压缩容器；
+  - 可译静态资产覆盖 **`TextAsset`**（内嵌文本/CSV/JSON 剧本与词库）、**`UGUI Text`**（场景/预制体静态 UI 文本）以及 Mono **`Assembly-CSharp.dll` `.NET #US` 堆**（UTF-16LE 硬编码界面字符串）。
+- **提取与回封思路**：
+  - 优先级 `28` 位于 `unity_xunity`（`30`）之前；若游戏目录已安装 `XUnity.AutoTranslator` 配置，优先让位给 `unity_xunity`，否则由 `unity_assets` 接管静态直改，无需额外注入 BepInEx/XUnity。
+  - `SerializedFile` 采用无损二进制重建：按新字符串长度重算对象数据区偏移表与 4/8 字节对齐，保持非文本对象与 `UnityFS` 容器字节级透传；支持 `partial=True`（预览补丁）仅回填已译文档。
+- **关键避坑点**：
+  1. **`.NET #US` 堆原位长度保护**：`Assembly-CSharp.dll` 的 `#US` 用户字符串堆采用固定偏移索引，写回时若译文 UTF-16LE 字节数超过原槽位容量必须安全跳过（严禁越界覆写破坏后续元数据表），已在单测 `test_dotnet_us_overflow_is_skipped_safely` 锁定。
+  2. **UI 文本与词库分离**：部分主界面标题/按钮文本来自场景 `UGUI Text` 或 DLL `#US`，而非 `TextAsset` 词库；若改词库未生效需核查对应 `db_ui` / `db_dll` 文档。
+
+---
+
+### 7. `tyrano_asar` / `rpgmaker_mv_mz` / `unity_xunity` & 外置 CLI 桥接
 - **`tyrano_asar`**：支持 Electron `resources/app.asar` 流式重打包与散落 `.ks` 剧本（实测《CompanyTrip》）。
 - **`rpgmaker_mv_mz`**：支持 MV（`www/data/*.json`）与 MZ（`data/*.json`），含 MZ 事件码 `101` 说话人与 `401` 多行对话重排。
 - **`unity_xunity`**：与 `XUnity.AutoTranslator` 映射表双向对接。
@@ -158,8 +173,8 @@
    - 在临时 `scratch/` 编写只读探针脚本，逆向封包加密/压缩、脚本结构、控制符清单，并统计全量条目与检查主程序 `.exe` 的字符集/Locale/半角判定。
 3. **实现适配器 + 双向单测 + 真实封包自检**：
    - 创建 `adapters/<adv|rpg>/<engine>.py`，注册进 `adapters/registry.py`，补充 `tests/test_<engine>_roundtrip.py`，并对真实游戏跑通「探测 → 提取 → 模拟译文回封 → 反解析校验」。
-4. **重连 MCP 服务 + 最小补丁实机试水**：
-   - 修改适配器后在插件管理中**重启/重连 `antigravity-gameloc` MCP 服务**；先利用工作台的「生成最小补丁」按钮翻译开篇几十句部署实测，确认字体、换行、存档、图鉴、视频背景均无异常后再全量开跑。
+4. **重连 MCP 服务 + 预览补丁实机试水**：
+   - 修改适配器后在插件管理中**重启/重连 `antigravity-gameloc` MCP 服务**；先利用工作台的「生成预览补丁」按钮翻译开篇几十句部署实测，确认字体、换行、存档、图鉴、视频背景均无异常后再全量开跑。
 
 ### 2. 适配器开发 5 条硬规范（严禁破坏 `core/` 跨引擎契约）
 1. **文件与基类**：新建 `adapters/<adv|rpg>/<engine>.py`，继承 `adapters.base.GameAdapter`。

@@ -35,7 +35,7 @@ from adapters.rpg.rpgmaker_rgss import (  # noqa: E402
     resolve_rpg_font_chain,
 )
 from core.bin_locator import inspect_all_tools  # noqa: E402
-from core.deployer import deploy_patch, list_backups, rollback_patch  # noqa: E402
+from core.deployer import delete_backup, deploy_patch, list_backups, rollback_patch  # noqa: E402
 from core.glossary import (  # noqa: E402
     batch_upsert_workspace_glossary,
     export_workspace_glossary,
@@ -49,7 +49,12 @@ from core.term_graph import build_workspace_term_graph, load_workspace_term_grap
 from core.validator import validate_document, validate_workspace  # noqa: E402
 from core.workspace import GameWorkspace  # noqa: E402
 from pipeline.api_client import make_api_translator, test_api_connection  # noqa: E402
-from pipeline.flywheel import FlywheelCheckpoint, atomic_write_text  # noqa: E402
+from pipeline.flywheel import (  # noqa: E402
+    DEFAULT_CONCURRENCY,
+    FlywheelCheckpoint,
+    atomic_write_text,
+    normalize_concurrency_tier,
+)
 from pipeline.runner import (  # noqa: E402
     MAX_CONCURRENCY,
     _GUIDE_DB_PRIORITY,
@@ -194,6 +199,7 @@ class GameLocMcpServer:
                 "global_guide_ids": [str(x) for x in (raw_ui.get("global_guide_ids") or []) if isinstance(x, str) and x.strip()],
                 "concurrency": int(raw_ui.get("concurrency") or 1),
                 "stage_models": dict(raw_ui.get("stage_models") or {}) if isinstance(raw_ui.get("stage_models"), dict) else {},
+                "default_workspace_root": str(raw_ui.get("default_workspace_root") or "").strip(),
                 "by_workspace": dict(raw_ui.get("by_workspace") or {}) if isinstance(raw_ui.get("by_workspace"), dict) else {},
             }
             return {
@@ -217,9 +223,11 @@ class GameLocMcpServer:
         stage_models: Optional[Dict[str, Any]] = None,
         selected_doc_ids: Optional[List[str]] = None,
         game_dir: Optional[str] = None,
+        game_title: Optional[str] = None,
+        default_workspace_root: Optional[str] = None,
     ) -> Dict[str, Any]:
         prefs = self._load_prefs()
-        ui = prefs.setdefault("ui_prefs", {"global_guide_ids": [], "concurrency": 1, "stage_models": {}, "by_workspace": {}})
+        ui = prefs.setdefault("ui_prefs", {"global_guide_ids": [], "concurrency": DEFAULT_CONCURRENCY, "stage_models": {}, "default_workspace_root": "", "by_workspace": {}})
         by_ws = ui.setdefault("by_workspace", {})
         ws_key = os.path.normcase(str(Path(workspace).resolve())) if (workspace and str(workspace).strip()) else ""
         ws_entry = dict(by_ws.get(ws_key) or {}) if ws_key else {}
@@ -230,7 +238,7 @@ class GameLocMcpServer:
             if ws_key:
                 ws_entry["global_guide_ids"] = clean_ids
         if concurrency is not None:
-            eff_c = max(1, min(MAX_CONCURRENCY, int(concurrency or 1)))
+            eff_c = normalize_concurrency_tier(concurrency)
             ui["concurrency"] = eff_c
             if ws_key:
                 ws_entry["concurrency"] = eff_c
@@ -252,6 +260,10 @@ class GameLocMcpServer:
             ws_entry["selected_doc_ids"] = [str(x).strip() for x in selected_doc_ids if str(x).strip()]
         if game_dir is not None and ws_key:
             ws_entry["game_dir"] = str(game_dir).strip()
+        if game_title is not None and ws_key:
+            ws_entry["game_title"] = str(game_title).strip()
+        if default_workspace_root is not None:
+            ui["default_workspace_root"] = str(default_workspace_root).strip()
         if ws_key:
             by_ws[ws_key] = ws_entry
         self._save_prefs(prefs)
@@ -265,7 +277,10 @@ class GameLocMcpServer:
         g_ids = ws_entry.get("global_guide_ids")
         if not isinstance(g_ids, list):
             g_ids = ui.get("global_guide_ids") if isinstance(ui.get("global_guide_ids"), list) else []
-        conc = int(ws_entry.get("concurrency") or ui.get("concurrency") or 1)
+        raw_conc = ws_entry.get("concurrency")
+        if raw_conc is None:
+            raw_conc = ui.get("concurrency")
+        conc = normalize_concurrency_tier(raw_conc) if raw_conc is not None else DEFAULT_CONCURRENCY
         base_sm = dict(ui.get("stage_models") or {}) if isinstance(ui.get("stage_models"), dict) else {}
         ws_sm = dict(ws_entry.get("stage_models") or {}) if isinstance(ws_entry.get("stage_models"), dict) else {}
         merged_sm = {**base_sm, **ws_sm}
@@ -278,6 +293,8 @@ class GameLocMcpServer:
             "stage_models": merged_sm,
             "selected_doc_ids": sel_docs,
             "game_dir": str(ws_entry.get("game_dir") or "").strip(),
+            "game_title": str(ws_entry.get("game_title") or "").strip(),
+            "default_workspace_root": str(ui.get("default_workspace_root") or "").strip(),
         }
 
     def _record_workspace(self, ws_path: Path) -> None:
@@ -295,6 +312,181 @@ class GameLocMcpServer:
         prefs = self._load_prefs()
         return prefs.get("last_workspace", "")
 
+    def _detect_game_title(self, game_dir: Path, adapter_name: str = "") -> Tuple[str, str]:
+        """Detect real game title from engine metadata files, falling back to folder name.
+
+        Returns (title, source) where source is 'metadata' or 'folder'.
+        """
+        # 1. RPG Maker MV / MZ: System.json -> gameTitle
+        for rel in ("www/data/System.json", "data/System.json"):
+            sys_json = game_dir / rel
+            if sys_json.is_file():
+                try:
+                    obj = json.loads(sys_json.read_text(encoding="utf-8-sig"))
+                    if isinstance(obj, dict):
+                        t = str(obj.get("gameTitle") or "").strip()
+                        if t:
+                            return t, "metadata"
+                except Exception:
+                    pass
+
+        # 2. Unity: *_Data/app.info (line 1 = company, line 2 = product name)
+        try:
+            for sub in game_dir.iterdir():
+                if sub.is_dir() and sub.name.lower().endswith("_data"):
+                    app_info = sub / "app.info"
+                    if app_info.is_file():
+                        lines = [ln.strip() for ln in app_info.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip()]
+                        if len(lines) >= 2 and lines[1]:
+                            return lines[1], "metadata"
+                        if lines and lines[0]:
+                            return lines[0], "metadata"
+        except OSError:
+            pass
+
+        # 3. Game.ini (RPG Maker RGSS3/VX/XP and several ADV engines): Title=...
+        for ini_name in ("Game.ini", "game.ini"):
+            ini_path = game_dir / ini_name
+            if ini_path.is_file():
+                for enc in ("utf-8-sig", "cp932", "gb18030"):
+                    try:
+                        txt = ini_path.read_text(encoding=enc)
+                        m = re.search(r"^\s*Title\s*=\s*(.+?)\s*$", txt, flags=re.IGNORECASE | re.MULTILINE)
+                        if m and m.group(1).strip():
+                            return m.group(1).strip(), "metadata"
+                        break
+                    except UnicodeDecodeError:
+                        continue
+                    except OSError:
+                        break
+
+        # Fallback: game directory name
+        return (game_dir.name or str(game_dir)).strip(), "folder"
+
+    def _resolve_workspace_labels(
+        self,
+        recent_workspaces: List[str],
+        active_ws: str,
+        work_guides: List[Dict[str, Any]],
+        by_ws_prefs: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Dict[str, Any]]:
+        """Resolve display labels (game original title > folder fallback) for known workspaces.
+
+        Keys remain the raw workspace paths (deduplicated internally by normalized path),
+        while duplicate game titles among recent/active workspaces are disambiguated
+        by appending the folder name.
+        """
+        def _norm(p: str) -> str:
+            return os.path.normcase(os.path.normpath(p))
+
+        # Collect all raw paths and group by normalized path
+        norm_to_raws: Dict[str, List[str]] = {}
+        recent_norms: List[str] = []
+        recent_norm_set = set()
+
+        def _register(raw_p: Any, is_recent: bool = False) -> None:
+            s = str(raw_p or "").strip()
+            if not s:
+                return
+            nk = _norm(s)
+            raws = norm_to_raws.setdefault(nk, [])
+            if s not in raws:
+                raws.append(s)
+            if is_recent and nk not in recent_norm_set:
+                recent_norm_set.add(nk)
+                recent_norms.append(nk)
+
+        for p in recent_workspaces or []:
+            _register(p, is_recent=True)
+        if active_ws:
+            _register(active_ws, is_recent=True)
+        for g in work_guides or []:
+            if isinstance(g, dict):
+                _register(g.get("workspace"), is_recent=False)
+
+        # Read manifest.json (and ui_prefs.by_workspace override) per unique normalized path
+        by_ws_map = by_ws_prefs if isinstance(by_ws_prefs, dict) else {}
+        resolved_by_norm: Dict[str, Dict[str, Any]] = {}
+        for nk, raws in norm_to_raws.items():
+            rep_raw = raws[0]
+            p_obj = Path(rep_raw)
+            folder_name = p_obj.name or rep_raw
+            game_name = ""
+            has_game_name = False
+            pref_entry = by_ws_map.get(nk)
+            if not isinstance(pref_entry, dict):
+                # Also try resolved path normcase key (matches _update_ui_prefs)
+                try:
+                    pref_entry = by_ws_map.get(os.path.normcase(str(p_obj.resolve())))
+                except OSError:
+                    pref_entry = None
+            pref_title = str(pref_entry.get("game_title") or "").strip() if isinstance(pref_entry, dict) else ""
+
+            mf_candidates: List[Any] = []
+            try:
+                mf_path = p_obj / "manifest.json"
+                if mf_path.is_file():
+                    mf_data = json.loads(mf_path.read_text(encoding="utf-8"))
+                    if isinstance(mf_data, dict):
+                        meta = mf_data.get("adapter_meta")
+                        mf_candidates = [
+                            meta.get("game_title") if isinstance(meta, dict) else "",
+                            pref_title,
+                            mf_data.get("game_title"),
+                            mf_data.get("project_name"),
+                        ]
+            except (OSError, json.JSONDecodeError, ValueError, TypeError):
+                pass
+            if not mf_candidates and pref_title:
+                mf_candidates = [pref_title]
+
+            for cand in mf_candidates:
+                val = str(cand or "").strip()
+                if val:
+                    cleaned = re.sub(r"_gameloc_ws$", "", val, flags=re.IGNORECASE).strip()
+                    if cleaned:
+                        game_name = cleaned
+                        has_game_name = True
+                        break
+
+            base_label = game_name if has_game_name else folder_name
+            resolved_by_norm[nk] = {
+                "display_name": base_label,
+                "game_name": game_name,
+                "folder_name": folder_name,
+                "has_game_name": has_game_name,
+                "_parent_name": p_obj.parent.name if p_obj.parent else "",
+            }
+
+        # Disambiguate duplicate base labels across recent + active workspaces
+        label_counts: Dict[str, int] = {}
+        for nk in recent_norms:
+            key = resolved_by_norm[nk]["display_name"].lower()
+            label_counts[key] = label_counts.get(key, 0) + 1
+
+        for nk, info in resolved_by_norm.items():
+            base = info["display_name"]
+            if label_counts.get(base.lower(), 0) > 1:
+                folder = info["folder_name"]
+                if folder.lower() != base.lower():
+                    info["display_name"] = f"{base} ({folder})"
+                elif info["_parent_name"]:
+                    info["display_name"] = f"{base} ({info['_parent_name']}/{folder})"
+
+        # Emit clean dict keyed by each encountered raw path
+        result: Dict[str, Dict[str, Any]] = {}
+        for nk, raws in norm_to_raws.items():
+            info = resolved_by_norm[nk]
+            entry = {
+                "display_name": info["display_name"],
+                "game_name": info["game_name"],
+                "folder_name": info["folder_name"],
+                "has_game_name": info["has_game_name"],
+            }
+            for raw_p in raws:
+                result[raw_p] = entry
+        return result
+
     # ------------------------------------------------------------------
     # Dashboard Snapshot Builder
     # ------------------------------------------------------------------
@@ -311,6 +503,13 @@ class GameLocMcpServer:
         api_bundle = self.store.list_api_profiles(include_secrets=False)
         guides_bundle = self.store.list_guides()
         th_import_info = self.store.inspect_translate_helper_sources()
+        ui_root = prefs.get("ui_prefs") if isinstance(prefs.get("ui_prefs"), dict) else {}
+        workspace_labels = self._resolve_workspace_labels(
+            prefs["recent_workspaces"],
+            ws_str,
+            guides_bundle.get("work_guides", []) if isinstance(guides_bundle, dict) else [],
+            by_ws_prefs=ui_root.get("by_workspace") if isinstance(ui_root, dict) else None,
+        )
 
         ws_info: Optional[Dict[str, Any]] = None
         backups: List[Dict[str, Any]] = []
@@ -351,6 +550,7 @@ class GameLocMcpServer:
             "ok": True,
             "active_workspace": ws_str,
             "recent_workspaces": prefs["recent_workspaces"],
+            "workspace_labels": workspace_labels,
             "ui_prefs": self._resolve_ui_prefs(prefs, ws_str),
             "has_workspace": ws_info is not None,
             "workspace_info": ws_info,
@@ -454,10 +654,29 @@ class GameLocMcpServer:
         if not ws_req:
             return _tool_result("缺少 workspace 路径", {"ok": False, "error": "缺少 workspace 路径"}, is_error=True)
         ws_p = Path(ws_req).resolve()
+        if bool(args.get("create_dir", False)):
+            ws_p.mkdir(parents=True, exist_ok=True)
         self._record_workspace(ws_p)
         game_dir_raw = str(args.get("game_dir") or "").strip()
-        if game_dir_raw:
-            self._update_ui_prefs(workspace=str(ws_p), game_dir=game_dir_raw)
+        has_title_arg = "game_title" in args and args.get("game_title") is not None
+        game_title_raw = str(args.get("game_title") or "").strip() if has_title_arg else None
+        if game_dir_raw or has_title_arg:
+            self._update_ui_prefs(
+                workspace=str(ws_p),
+                game_dir=game_dir_raw or None,
+                game_title=game_title_raw,
+            )
+        if has_title_arg and (ws_p / "manifest.json").is_file():
+            try:
+                ws_obj = GameWorkspace(ws_p)
+                mf = ws_obj.load_manifest()
+                if game_title_raw:
+                    mf.adapter_meta["game_title"] = game_title_raw
+                else:
+                    mf.adapter_meta.pop("game_title", None)
+                ws_obj.save_manifest(mf)
+            except Exception:
+                pass
         dash = self._build_dashboard(str(ws_p))
         return _tool_result(f"已切换工作区：{ws_p}", dash)
 
@@ -470,10 +689,19 @@ class GameLocMcpServer:
             return _tool_result(f"路径不存在：{game_dir}", {"ok": False, "error": f"路径不存在：{game_dir}"}, is_error=True)
         registry = create_default_registry()
         matches = registry.detect_all(game_dir)
+        best_adapter = matches[0][1].adapter_name if matches else ""
+        det_title, det_source = self._detect_game_title(game_dir, best_adapter)
         if not matches:
             return _tool_result(
                 f"未识别引擎：{game_dir}",
-                {"ok": False, "game_dir": str(game_dir), "matches": [], "error": "未匹配到已支持的引擎特征"},
+                {
+                    "ok": False,
+                    "game_dir": str(game_dir),
+                    "matches": [],
+                    "detected_game_title": det_title,
+                    "game_title_source": det_source,
+                    "error": "未匹配到已支持的引擎特征",
+                },
             )
         best = matches[0][1]
         payload = {
@@ -481,9 +709,11 @@ class GameLocMcpServer:
             "game_dir": str(game_dir),
             "best": best.to_dict(),
             "matches": [m[1].to_dict() for m in matches],
+            "detected_game_title": det_title,
+            "game_title_source": det_source,
         }
         summary = (
-            f"[detect] {best.adapter_name} ({best.engine_family}) — {best.engine_label} "
+            f"[detect] {det_title} | {best.adapter_name} ({best.engine_family}) — {best.engine_label} "
             f"[confidence={best.confidence:.2f}, encoding={best.encoding}]"
         )
         return _tool_result(summary, payload)
@@ -513,12 +743,24 @@ class GameLocMcpServer:
         )
         docs = adapter.extract(game_dir, ws, options=opts)
         manifest = ws.load_manifest()
+        explicit_title = str(args.get("game_title") or "").strip()
+        if not explicit_title:
+            prev_ui = self._resolve_ui_prefs(self._load_prefs(), str(ws.root))
+            explicit_title = str(prev_ui.get("game_title") or "").strip()
+        if explicit_title:
+            manifest.adapter_meta["game_title"] = explicit_title
+            ws.save_manifest(manifest)
+        elif not str(manifest.adapter_meta.get("game_title") or "").strip():
+            det_title, det_src = self._detect_game_title(game_dir, adapter.name)
+            if det_src == "metadata" and det_title:
+                manifest.adapter_meta["game_title"] = det_title
+                ws.save_manifest(manifest)
         glossary_count = 0
         if manifest.stats.get("database_documents", 0) > 0:
             _, _, glossary_count = export_workspace_glossary(ws)
 
         self._record_workspace(ws.root)
-        self._update_ui_prefs(workspace=str(ws.root), game_dir=str(game_dir))
+        self._update_ui_prefs(workspace=str(ws.root), game_dir=str(game_dir), game_title=explicit_title or None)
         dash = self._build_dashboard(str(ws.root))
         payload = {
             "ok": True,
@@ -569,16 +811,31 @@ class GameLocMcpServer:
         action = str(args.get("action") or "").strip().lower()
 
         if action == "font_only":
-            if manifest.engine_family != "rpg":
+            font_supported_adapters = {"rpgmaker_rgss3", "rpgmaker_mv_mz"}
+            if manifest.adapter_name not in font_supported_adapters:
                 return _tool_result(
-                    "字体注入仅对 RPG 引擎生效",
-                    {"ok": False, "error": f"当前引擎族为 {manifest.engine_family}，字体注入仅对 RPG 引擎生效。"},
+                    f"当前引擎（{manifest.adapter_name}）暂未适配字体注入功能",
+                    {"ok": False, "error": f"当前引擎（{manifest.adapter_name}）暂未适配字体注入功能（目前已适配：RPG Maker RGSS3 / MV / MZ）"},
                     is_error=True,
                 )
             font_enable = bool(args.get("rpg_font_enable", True))
-            font_preset = str(args.get("rpg_font_preset") or "source_han_sans").strip()
-            font_custom = str(args.get("rpg_font_custom") or "").strip()
+            body_preset = str(args.get("rpg_body_font_preset") or "source_han_serif").strip()
+            body_custom = str(args.get("rpg_body_font_custom") or "").strip()
+            ui_preset = str(args.get("rpg_ui_font_preset") or args.get("rpg_font_preset") or "source_han_sans").strip()
+            ui_custom = str(args.get("rpg_ui_font_custom") or args.get("rpg_font_custom") or "").strip()
+            font_preset = str(args.get("rpg_font_preset") or ui_preset).strip()
+            font_custom = str(args.get("rpg_font_custom") or ui_custom).strip()
             font_chain = resolve_rpg_font_chain(font_preset, font_custom)
+            font_meta_obj = {
+                "enabled": font_enable,
+                "preset": font_preset,
+                "custom": font_custom,
+                "body_preset": body_preset,
+                "body_custom": body_custom,
+                "ui_preset": ui_preset,
+                "ui_custom": ui_custom,
+                "font_chain": font_chain,
+            }
 
             if manifest.adapter_name == "rpgmaker_rgss3":
                 res = patch_rgss3_workspace_font(
@@ -587,19 +844,14 @@ class GameLocMcpServer:
                     font_preset=font_preset,
                     custom_font=font_custom,
                 )
-                manifest.adapter_meta["rpg_font"] = {
-                    "enabled": font_enable,
-                    "preset": font_preset,
-                    "custom": font_custom,
-                    "font_chain": font_chain,
-                }
+                manifest.adapter_meta["rpg_font"] = font_meta_obj
                 ws.save_manifest(manifest)
                 dash = self._build_dashboard(str(ws.root))
                 label = (font_custom if font_preset == "custom" and font_custom else (RPG_FONT_PRESETS.get(font_preset, {}).get("label") or font_preset))
                 msg = (
-                    f"已注入 RPG 字体补丁（{label}）-> {res['output_path']}"
+                    f"已注入字体补丁（{label}）-> {res['output_path']}"
                     if font_enable
-                    else f"已移除 RPG 字体补丁 -> {res['output_path']}"
+                    else f"已移除字体补丁 -> {res['output_path']}"
                 )
                 return _tool_result(msg, {**res, "label": label, "dashboard": dash})
 
@@ -640,12 +892,7 @@ class GameLocMcpServer:
                     out_css.write_text(orig_text + css_patch, encoding="utf-8")
                 else:
                     out_css.write_text(orig_text, encoding="utf-8")
-                manifest.adapter_meta["rpg_font"] = {
-                    "enabled": font_enable,
-                    "preset": font_preset,
-                    "custom": font_custom,
-                    "font_chain": font_chain,
-                }
+                manifest.adapter_meta["rpg_font"] = font_meta_obj
                 ws.save_manifest(manifest)
                 dash = self._build_dashboard(str(ws.root))
                 label = (font_custom if font_preset == "custom" and font_custom else (RPG_FONT_PRESETS.get(font_preset, {}).get("label") or font_preset))
@@ -661,6 +908,8 @@ class GameLocMcpServer:
                         "enabled": font_enable,
                         "font_preset": font_preset,
                         "custom_font": font_custom,
+                        "body_preset": body_preset,
+                        "ui_preset": ui_preset,
                         "font_chain": font_chain,
                         "output_path": str(out_css),
                         "label": label,
@@ -668,25 +917,23 @@ class GameLocMcpServer:
                     },
                 )
 
-            return _tool_result(
-                f"当前适配器 {manifest.adapter_name} 暂不支持自动字体注入",
-                {"ok": False, "error": f"当前适配器 {manifest.adapter_name} 暂不支持自动字体注入（目前支持 RPG Maker RGSS3 / MV / MZ）"},
-                is_error=True,
-            )
-
         allow_empty = bool(args.get("allow_empty", False))
         skip_validate = bool(args.get("skip_validate", False))
         partial = bool(args.get("partial", False))
         background = bool(args.get("background", False))
         output_name = args.get("output_name") or None
         inject_extra: Dict[str, Any] = {}
-        if manifest.engine_family == "rpg":
+        if manifest.adapter_name in ("rpgmaker_rgss3", "rpgmaker_mv_mz"):
             if "rpg_font_enable" in args:
                 inject_extra["rpg_font_enable"] = bool(args.get("rpg_font_enable"))
-            if args.get("rpg_font_preset"):
-                inject_extra["rpg_font_preset"] = str(args.get("rpg_font_preset")).strip()
-            if "rpg_font_custom" in args:
-                inject_extra["rpg_font_custom"] = str(args.get("rpg_font_custom") or "").strip()
+            if args.get("rpg_font_preset") or args.get("rpg_ui_font_preset"):
+                inject_extra["rpg_font_preset"] = str(args.get("rpg_font_preset") or args.get("rpg_ui_font_preset")).strip()
+            if "rpg_font_custom" in args or "rpg_ui_font_custom" in args:
+                inject_extra["rpg_font_custom"] = str(args.get("rpg_font_custom") or args.get("rpg_ui_font_custom") or "").strip()
+            if args.get("rpg_body_font_preset"):
+                inject_extra["rpg_body_font_preset"] = str(args.get("rpg_body_font_preset")).strip()
+            if "rpg_body_font_custom" in args:
+                inject_extra["rpg_body_font_custom"] = str(args.get("rpg_body_font_custom") or "").strip()
 
         def _run_inject_core() -> Dict[str, Any]:
             with self._bg_lock:
@@ -696,7 +943,7 @@ class GameLocMcpServer:
                     "done": 0,
                     "total": 0,
                     "current_file": "",
-                    "detail": "正在校验已译文档（最小补丁模式）..." if partial else "正在校验译文完整性...",
+                    "detail": "正在校验已译文档（预览补丁模式）..." if partial else "正在校验译文完整性（全量补丁模式）...",
                 }
             report, translated_docs = validate_workspace(ws, allow_empty=allow_empty, partial=partial)
             if not report.ok and not skip_validate:
@@ -751,12 +998,20 @@ class GameLocMcpServer:
                 extra=inject_extra,
             )
             out_files = adapter.inject(ws, translated_docs, options=opts)
+            try:
+                mf_after = ws.load_manifest()
+                mf_after.stats["last_patch_mode"] = "preview" if partial else "full"
+                mf_after.stats["last_patch_docs_count"] = len(translated_docs)
+                ws.save_manifest(mf_after)
+            except Exception:
+                pass
             dash = self._build_dashboard(str(ws.root))
             payload = {
                 "ok": True,
                 "workspace": str(ws.root),
                 "adapter": adapter.name,
                 "partial": partial,
+                "patch_mode": "preview" if partial else "full",
                 "translated_docs_count": len(translated_docs),
                 "outputs": [str(p) for p in out_files],
                 "dashboard": dash,
@@ -766,14 +1021,15 @@ class GameLocMcpServer:
                     "status": "done",
                     "phase": "done",
                     "partial": partial,
+                    "patch_mode": "preview" if partial else "full",
                     "translated_docs_count": len(translated_docs),
                     "done": len(out_files),
                     "total": len(out_files),
                     "outputs_count": len(out_files),
                     "detail": (
-                        f"已回封最小补丁（{len(translated_docs)} 份已译文档，产出 {len(out_files)} 个文件）"
+                        f"已生成预览补丁（{len(translated_docs)} 份已译文档，产出 {len(out_files)} 个文件）"
                         if partial
-                        else f"已回封：{len(out_files)} / {len(out_files)}"
+                        else f"已生成全量补丁（{len(translated_docs)} 份文档，产出 {len(out_files)} 个文件）"
                     ),
                 }
             return payload
@@ -836,6 +1092,16 @@ class GameLocMcpServer:
         dash = self._build_dashboard(str(ws.root))
         return _tool_result(f"[rollback] backup={res['backup_id']}", {**res, "dashboard": dash})
 
+    def tool_app_delete_backup(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        ws_str = self._resolve_workspace_str(args.get("workspace"))
+        if not ws_str:
+            return _tool_result("未指定工作区", {"ok": False, "error": "未指定工作区"}, is_error=True)
+        ws = GameWorkspace(ws_str)
+        backup_id = str(args.get("backup_id") or "").strip()
+        res = delete_backup(ws, backup_id=backup_id)
+        dash = self._build_dashboard(str(ws.root))
+        return _tool_result(f"[delete_backup] backup={res['deleted_backup_id']}", {**res, "dashboard": dash})
+
     # ------------------------------------------------------------------
     # Multi-API Profiles, Style Guides & Translate-Helper Importer
     # ------------------------------------------------------------------
@@ -854,12 +1120,38 @@ class GameLocMcpServer:
             pid = str(args.get("id") or "").strip()
             updated = self.store.delete_api_profile(pid)
             return _tool_result("已删除 API 配置", {"ok": True, "api_profiles": updated})
+        if action == "toggle":
+            pid = str(args.get("id") or "").strip()
+            en = args.get("enabled") if "enabled" in args else None
+            try:
+                res = self.store.toggle_api_profile(pid, enabled=en)
+            except KeyError as exc:
+                return _tool_result(str(exc), {"ok": False, "error": str(exc)}, is_error=True)
+            return _tool_result(
+                f"API 节点已{'启用' if res['enabled'] else '停用'}",
+                {"ok": True, **res},
+            )
+        if action == "clone":
+            pid = str(args.get("id") or "").strip()
+            try:
+                res = self.store.clone_api_profile(pid)
+            except KeyError as exc:
+                return _tool_result(str(exc), {"ok": False, "error": str(exc)}, is_error=True)
+            return _tool_result(
+                f"已克隆 API 节点：{res['profile']['name']}",
+                {"ok": True, **res},
+            )
+        if action == "reorder":
+            ids = args.get("ids") if isinstance(args.get("ids"), list) else []
+            updated = self.store.reorder_api_profiles([str(x) for x in ids])
+            return _tool_result("已更新 API 节点排序", {"ok": True, "api_profiles": updated})
         if action == "set_defaults":
             updated = self.store.set_default_roles(
                 main_id=args.get("default_main_id"),
                 lead_id=args.get("default_lead_id"),
+                critique_id=args.get("default_critique_id"),
             )
-            return _tool_result("已更新默认领航/主力模型", {"ok": True, "api_profiles": updated})
+            return _tool_result("已更新默认领航/主力/挑刺模型", {"ok": True, "api_profiles": updated})
         if action == "test":
             pid = str(args.get("id") or "").strip()
             cfg = self.store.get_api_profile(pid)
@@ -875,6 +1167,7 @@ class GameLocMcpServer:
             sm = args.get("stage_models") if isinstance(args.get("stage_models"), dict) else None
             sel_docs = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
             gd_val = str(args.get("game_dir")) if args.get("game_dir") is not None else None
+            dwr_val = str(args.get("default_workspace_root")) if args.get("default_workspace_root") is not None else None
             saved_ui = self._update_ui_prefs(
                 workspace=ws_str,
                 global_guide_ids=g_ids,
@@ -883,6 +1176,7 @@ class GameLocMcpServer:
                 stage_models=sm,
                 selected_doc_ids=sel_docs,
                 game_dir=gd_val,
+                default_workspace_root=dwr_val,
             )
             return _tool_result("界面偏好已保存", {"ok": True, "ui_prefs": saved_ui})
 
@@ -898,11 +1192,30 @@ class GameLocMcpServer:
                 f"已保存翻译规范：{saved['name']}",
                 {"ok": True, "guide": saved, "style_guides": self.store.list_guides()},
             )
+        if action == "bind_workspace":
+            gid = str(args.get("id") or "").strip()
+            ws_target = str(args.get("workspace") or "").strip()
+            if not gid:
+                return _tool_result("缺少规范 id", {"ok": False, "error": "缺少规范 id"}, is_error=True)
+            bound = self.store.bind_guide_workspace(gid, ws_target)
+            if bound is None:
+                return _tool_result("未找到指定作品规范", {"ok": False, "error": "未找到指定作品规范"}, is_error=True)
+            if ws_target:
+                self._update_ui_prefs(workspace=ws_target, work_guide_id=gid)
+            return _tool_result(
+                f"已绑定工作区：{bound['name']}",
+                {"ok": True, "guide": bound, "style_guides": self.store.list_guides()},
+            )
         if action == "delete":
             gid = str(args.get("id") or "").strip()
             scope = str(args.get("scope") or "global").strip()
             updated = self.store.delete_guide(gid, scope=scope)
             return _tool_result("已删除翻译规范", {"ok": True, "style_guides": updated})
+        if action == "reorder":
+            scope = str(args.get("scope") or "global").strip()
+            ids = args.get("ids") if isinstance(args.get("ids"), list) else []
+            updated = self.store.reorder_guides(scope=scope, ordered_ids=[str(x) for x in ids])
+            return _tool_result("已更新翻译规范排序", {"ok": True, "style_guides": updated})
         if action == "parse_glossary":
             raw_text = str(args.get("raw_text") or "")
             fmt = str(args.get("format") or "auto")
@@ -1069,6 +1382,7 @@ class GameLocMcpServer:
             sm = args.get("stage_models") if isinstance(args.get("stage_models"), dict) else None
             sel_docs = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
             gd_val = str(args.get("game_dir")) if args.get("game_dir") is not None else None
+            dwr_val = str(args.get("default_workspace_root")) if args.get("default_workspace_root") is not None else None
             saved_ui = self._update_ui_prefs(
                 workspace=ws_str,
                 global_guide_ids=g_ids,
@@ -1077,6 +1391,7 @@ class GameLocMcpServer:
                 stage_models=sm,
                 selected_doc_ids=sel_docs,
                 game_dir=gd_val,
+                default_workspace_root=dwr_val,
             )
             return _tool_result("界面偏好已保存", {"ok": True, "ui_prefs": saved_ui})
 
@@ -1177,6 +1492,7 @@ class GameLocMcpServer:
             sm = args.get("stage_models") if isinstance(args.get("stage_models"), dict) else None
             sel_docs = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
             gd_val = str(args.get("game_dir")) if args.get("game_dir") is not None else None
+            dwr_val = str(args.get("default_workspace_root")) if args.get("default_workspace_root") is not None else None
             saved_ui = self._update_ui_prefs(
                 workspace=ws_str,
                 global_guide_ids=g_ids,
@@ -1185,6 +1501,7 @@ class GameLocMcpServer:
                 stage_models=sm,
                 selected_doc_ids=sel_docs,
                 game_dir=gd_val,
+                default_workspace_root=dwr_val,
             )
             return _tool_result("界面偏好已保存", {"ok": True, "ui_prefs": saved_ui})
 
@@ -1216,6 +1533,7 @@ class GameLocMcpServer:
             sm = args.get("stage_models") if isinstance(args.get("stage_models"), dict) else None
             sel_docs = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
             gd_val = str(args.get("game_dir")) if args.get("game_dir") is not None else None
+            dwr_val = str(args.get("default_workspace_root")) if args.get("default_workspace_root") is not None else None
             saved_ui = self._update_ui_prefs(
                 workspace=ws_str,
                 global_guide_ids=g_ids,
@@ -1224,6 +1542,7 @@ class GameLocMcpServer:
                 stage_models=sm,
                 selected_doc_ids=sel_docs,
                 game_dir=gd_val,
+                default_workspace_root=dwr_val,
             )
             return _tool_result("界面偏好已保存", {"ok": True, "ui_prefs": saved_ui})
 
@@ -1277,7 +1596,7 @@ class GameLocMcpServer:
         else:
             selected_doc_ids = None
 
-        concurrency = max(1, min(MAX_CONCURRENCY, int(args.get("concurrency") or 1)))
+        concurrency = max(1, min(MAX_CONCURRENCY, int(args.get("concurrency") or DEFAULT_CONCURRENCY)))
         self._update_ui_prefs(
             workspace=str(ws.root),
             global_guide_ids=global_ids if isinstance(global_ids, list) else None,
@@ -1287,6 +1606,7 @@ class GameLocMcpServer:
         direct_through = bool(args.get("direct_through", False))
         pilot_approved = bool(args.get("pilot_approved", False))
         enable_proofread = bool(args.get("enable_proofread", False))
+        proofread_database = bool(args.get("proofread_database", False))
         auto_inject = bool(args.get("auto_inject", True))
         resume = bool(args.get("resume", True))
         game_dir = str(args.get("game_dir") or "").strip() or None
@@ -1313,6 +1633,7 @@ class GameLocMcpServer:
                 direct_through=direct_through,
                 pilot_approved=pilot_approved,
                 enable_proofread=enable_proofread,
+                proofread_database=proofread_database,
                 auto_inject=auto_inject,
                 resume=resume,
             )
@@ -1356,6 +1677,7 @@ class GameLocMcpServer:
                     direct_through=direct_through,
                     pilot_approved=pilot_approved,
                     enable_proofread=enable_proofread,
+                    proofread_database=proofread_database,
                     auto_inject=auto_inject,
                     resume=resume,
                     pause_event=pause_ev,
@@ -1400,8 +1722,10 @@ class GameLocMcpServer:
             supplementary=str(args.get("supplementary_guide") or "").strip(),
         )
         selected_doc_ids = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
-        concurrency = max(1, min(MAX_CONCURRENCY, int(args.get("concurrency") or 1)))
+        concurrency = max(1, min(MAX_CONCURRENCY, int(args.get("concurrency") or DEFAULT_CONCURRENCY)))
         include_database = bool(args.get("include_database", False))
+        pr_scope = str(args.get("scope") or "").strip().lower() or None
+        scope_label = "数据库校对" if pr_scope == "database" else ("正文校对" if pr_scope == "script" else "双模型校对")
         resume = bool(args.get("resume", True))
         key = os.path.normcase(str(ws.root))
         background = bool(args.get("background", True))
@@ -1416,10 +1740,11 @@ class GameLocMcpServer:
                 target_lang=str(args.get("target_lang") or "简体中文"),
                 concurrency=concurrency,
                 include_database=include_database,
+                scope=pr_scope,
                 resume=resume,
             )
             dash = self._build_dashboard(str(ws.root))
-            msg = f"校对完成：主力挑刺 {rep['total_flagged']} 条，领航复核采纳 {rep['total_applied']} 条，驳回 {rep['total_rejected']} 条。"
+            msg = f"{scope_label}完成：挑刺 {rep['total_flagged']} 条，领航复核采纳 {rep['total_applied']} 条，驳回 {rep['total_rejected']} 条。"
             return _tool_result(msg, {**rep, "message": msg, "dashboard": dash})
 
         pause_ev = threading.Event()
@@ -1431,7 +1756,7 @@ class GameLocMcpServer:
             self._bg_jobs[key] = {
                 "status": "running",
                 "phase": "proofread",
-                "detail": f"正在启动双模型校对（并发×{concurrency}，主力挑刺 → 领航复核）...",
+                "detail": f"正在启动{scope_label}（并发×{concurrency}，挑刺 → 领航复核）...",
             }
 
         def _worker() -> None:
@@ -1449,16 +1774,17 @@ class GameLocMcpServer:
                     target_lang=str(args.get("target_lang") or "简体中文"),
                     concurrency=concurrency,
                     include_database=include_database,
+                    scope=pr_scope,
                     resume=resume,
                     pause_event=pause_ev,
                     progress_cb=_on_progress,
                 )
                 if rep.get("paused"):
-                    msg = f"双模型校对已平滑暂停（已校 {rep.get('checked_chunks', 0)}/{rep.get('total_chunks', 0)} 块，修正 {rep['total_applied']} 条）。再次点击校对即可断点续跑。"
+                    msg = f"{scope_label}已平滑暂停（已校 {rep.get('checked_chunks', 0)}/{rep.get('total_chunks', 0)} 块，修正 {rep['total_applied']} 条）。再次点击即可断点续跑。"
                     with self._bg_lock:
                         self._bg_jobs[key] = {"status": "paused", "ok": True, "message": msg, "proofread_summary": rep}
                 else:
-                    msg = f"校对完成：主力挑刺 {rep['total_flagged']} 条，领航复核采纳 {rep['total_applied']} 条，驳回 {rep['total_rejected']} 条。"
+                    msg = f"{scope_label}完成：挑刺 {rep['total_flagged']} 条，领航复核采纳 {rep['total_applied']} 条，驳回 {rep['total_rejected']} 条。"
                     with self._bg_lock:
                         self._bg_jobs[key] = {"status": "done", "ok": True, "message": msg, "proofread_summary": rep}
             except Exception as exc:
@@ -2087,6 +2413,7 @@ class GameLocMcpServer:
             sm = args.get("stage_models") if isinstance(args.get("stage_models"), dict) else None
             sel_docs = args.get("selected_doc_ids") if isinstance(args.get("selected_doc_ids"), list) else None
             gd_val = str(args.get("game_dir")) if args.get("game_dir") is not None else None
+            dwr_val = str(args.get("default_workspace_root")) if args.get("default_workspace_root") is not None else None
             saved_ui = self._update_ui_prefs(
                 workspace=ws_str,
                 global_guide_ids=g_ids,
@@ -2095,6 +2422,7 @@ class GameLocMcpServer:
                 stage_models=sm,
                 selected_doc_ids=sel_docs,
                 game_dir=gd_val,
+                default_workspace_root=dwr_val,
             )
             return _tool_result("界面偏好已保存", {"ok": True, "ui_prefs": saved_ui})
 
@@ -2194,15 +2522,16 @@ class GameLocMcpServer:
             # --- App-only internal tools (invisible to model) ---
             {"name": "app_get_dashboard", "title": "Get Dashboard", "description": "App-only dashboard loader.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_pick_folder", "title": "Pick Folder", "description": "App-only native OS folder picker.", "inputSchema": {"type": "object", "properties": {"title": {"type": "string"}, "initial_dir": {"type": "string"}}}, "_meta": app_only},
-            {"name": "app_select_workspace", "title": "Select Workspace", "description": "App-only workspace switcher.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}}}, "_meta": app_only},
+            {"name": "app_select_workspace", "title": "Select Workspace", "description": "App-only workspace switcher.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "game_dir": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_detect_game", "title": "Detect Game", "description": "App-only engine detector.", "inputSchema": {"type": "object", "properties": {"game_dir": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_extract_game", "title": "Extract Game", "description": "App-only text extractor.", "inputSchema": {"type": "object", "properties": {"game_dir": {"type": "string"}, "workspace": {"type": "string"}, "adapter": {"type": "string"}, "merge_h": {"type": "boolean"}, "clean_ruby": {"type": "boolean"}}}, "_meta": app_only},
             {"name": "app_validate_workspace", "title": "Validate Workspace", "description": "App-only validator.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "allow_empty": {"type": "boolean"}}}, "_meta": app_only},
             {"name": "app_inject_patch", "title": "Inject Patch", "description": "App-only patch injector.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "workspace": {"type": "string"}, "output_name": {"type": "string"}, "allow_empty": {"type": "boolean"}, "partial": {"type": "boolean"}, "background": {"type": "boolean"}, "rpg_font_enable": {"type": "boolean"}, "rpg_font_preset": {"type": "string"}, "rpg_font_custom": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_deploy_patch", "title": "Deploy Patch", "description": "App-only patch deployer.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "target": {"type": "string"}, "dry_run": {"type": "boolean"}}}, "_meta": app_only},
             {"name": "app_rollback_patch", "title": "Rollback Patch", "description": "App-only backup rollback.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "backup_id": {"type": "string"}}}, "_meta": app_only},
-            {"name": "app_api_profiles", "title": "Manage API Profiles", "description": "App-only multi-API CRUD and connectivity test.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "id": {"type": "string"}, "profile": {"type": "object"}, "default_main_id": {"type": "string"}, "default_lead_id": {"type": "string"}}}, "_meta": app_only},
-            {"name": "app_style_guides", "title": "Manage Style Guides", "description": "App-only Global & Work style guides CRUD, glossary parser, Lead auto-extraction, Raw Archive re-import, and UI prefs persistence.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "id": {"type": "string"}, "scope": {"type": "string"}, "guide": {"type": "object"}, "workspace": {"type": "string"}, "lead_api_id": {"type": "string"}, "global_guide_ids": {"type": "array", "items": {"type": "string"}}, "work_guide_id": {"type": "string"}, "concurrency": {"type": "integer"}, "stage_models": {"type": "object"}, "raw_text": {"type": "string"}, "overwrite_db": {"type": "boolean"}, "format": {"type": "string"}}}, "_meta": app_only},
+            {"name": "app_delete_backup", "title": "Delete Backup", "description": "App-only historical backup deletion (protects initial and latest backups).", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "backup_id": {"type": "string"}}}, "_meta": app_only},
+            {"name": "app_api_profiles", "title": "Manage API Profiles", "description": "App-only multi-API CRUD, toggle, clone, and connectivity test.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "id": {"type": "string"}, "enabled": {"type": "boolean"}, "profile": {"type": "object"}, "default_main_id": {"type": "string"}, "default_lead_id": {"type": "string"}}}, "_meta": app_only},
+            {"name": "app_style_guides", "title": "Manage Style Guides", "description": "App-only Global & Work style guides CRUD, glossary parser, Lead auto-extraction, Raw Archive re-import, and UI prefs persistence.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "id": {"type": "string"}, "scope": {"type": "string"}, "guide": {"type": "object"}, "workspace": {"type": "string"}, "game_dir": {"type": "string"}, "lead_api_id": {"type": "string"}, "global_guide_ids": {"type": "array", "items": {"type": "string"}}, "work_guide_id": {"type": "string"}, "concurrency": {"type": "integer"}, "stage_models": {"type": "object"}, "selected_doc_ids": {"type": "array", "items": {"type": "string"}}, "raw_text": {"type": "string"}, "overwrite_db": {"type": "boolean"}, "format": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_workspace_glossary", "title": "Manage Workspace Glossary", "description": "App-only paginated search, inline update, and batch import for workspace RPG database glossary.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "workspace": {"type": "string"}, "query": {"type": "string"}, "category": {"type": "string"}, "only_untranslated": {"type": "boolean"}, "page": {"type": "integer"}, "page_size": {"type": "integer"}, "source": {"type": "string"}, "target": {"type": "string"}, "context": {"type": "string"}, "raw_text": {"type": "string"}, "format": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_import_translate_helper", "title": "Import from Translate Helper", "description": "App-only selective read-only import from antigravity-translate-helper.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "import_guides": {"type": "boolean"}, "import_apis": {"type": "boolean"}, "workspace": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_run_pipeline_b", "title": "Run Mode B Pipeline", "description": "App-only Mode B launcher.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "game_dir": {"type": "string"}, "main_api_id": {"type": "string"}, "lead_api_id": {"type": "string"}, "db_api_id": {"type": "string"}, "pilot_api_id": {"type": "string"}, "critique_api_id": {"type": "string"}, "review_api_id": {"type": "string"}, "global_guide_ids": {"type": "array", "items": {"type": "string"}}, "work_guide_id": {"type": "string"}, "supplementary_guide": {"type": "string"}, "selected_doc_ids": {"type": "array", "items": {"type": "string"}}, "concurrency": {"type": "integer"}, "direct_through": {"type": "boolean"}, "pilot_approved": {"type": "boolean"}, "enable_proofread": {"type": "boolean"}, "auto_inject": {"type": "boolean"}, "resume": {"type": "boolean"}, "background": {"type": "boolean"}}}, "_meta": app_only},
@@ -2292,6 +2621,7 @@ class GameLocMcpServer:
                 "app_inject_patch": self.tool_app_inject_patch,
                 "app_deploy_patch": self.tool_app_deploy_patch,
                 "app_rollback_patch": self.tool_app_rollback_patch,
+                "app_delete_backup": self.tool_app_delete_backup,
                 "app_api_profiles": self.tool_app_api_profiles,
                 "app_style_guides": self.tool_app_style_guides,
                 "app_workspace_glossary": self.tool_app_workspace_glossary,

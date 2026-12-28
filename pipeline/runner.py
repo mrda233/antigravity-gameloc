@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -61,6 +62,9 @@ from .flywheel import (
     FlywheelExecutor,
     atomic_write_text,
     make_chunk_key,
+    DEFAULT_CONCURRENCY,
+    MAX_DUAL_POOL_TOTAL_LANES,
+    normalize_concurrency_tier,
     resolve_dual_pool_lanes,
     safe_read_text,
 )
@@ -81,7 +85,7 @@ DB_CORE_DENSE_OVERHEAD = 8
 DB_FLYWHEEL_EPOCH_CHARS = 12000
 DB_FLYWHEEL_EPOCH_CHUNKS = 5
 MAX_CHUNK_RETRIES = 2
-MAX_CONCURRENCY = 8
+MAX_CONCURRENCY = MAX_DUAL_POOL_TOTAL_LANES  # 16 (UI tiers: 2 / 6 / 10 / 16)
 PROOFREAD_CONTEXT_WINDOW = 3
 CORE_DATABASE_STEMS = frozenset({"actors", "classes", "system", "mapinfos"})
 STAGE1_WAVE1_STEMS = frozenset({"actors", "classes", "system", "mapinfos"})
@@ -617,8 +621,7 @@ def _write_document_units(workspace: GameWorkspace, doc: DocumentIR, translated_
         markers=list(doc.markers),
     )
     t_path = workspace.translated_path(doc)
-    t_path.parent.mkdir(parents=True, exist_ok=True)
-    t_path.write_text(format_anchored_text(out_doc, include_header=True), encoding="utf-8")
+    atomic_write_text(t_path, format_anchored_text(out_doc, include_header=True), encoding="utf-8")
     return t_path
 
 
@@ -1287,6 +1290,142 @@ def _format_context_window(
     return "\n".join(lines)
 
 
+DATABASE_PROOFREAD_BATCH_SIZE = 100
+
+DATABASE_PROOFREAD_CRITIQUE_PROMPT_TEMPLATE = (
+    "你是游戏数据库（道具/技能/UI/状态/系统表）专项质检员（目标语言：{target_lang}）。\n"
+    "数据库词条极短且强调功能准确与前后一致，**严禁做文学润色或花哨改写**。\n\n"
+    "【仅排查以下 4 类硬伤（除此之外一律放行）】\n"
+    "1. 角色名与核心专名是否与【本批命中权威术语表】或作品设定一致；\n"
+    "2. 同词根 / 同系列道具、技能、状态译名是否前后统一——**若报出此类分裂，`issue` 中必须明确引用对照条目及译法**（如：`同系列分裂：[#D1:0003] 译作「人偶」，此处译作「玩偶」`），以便终审直接裁决；\n"
+    "3. 是否存在明显误译、反义、漏译或与角色名撞车；\n"
+    "4. 是否存在生硬的日文汉字直抄（如「早业」「骂倒」）或假名残留。\n\n"
+    "【严禁上报（一律放行）】\n"
+    "- 已经准确简洁的标准译名（如「火焰」「皮甲+1」「回复药」），禁止嫌普通而改得花哨；\n"
+    "- 原文前缀/后缀标记（如 `[GEM]`、`[特性]`、`[捕获]`、`★`、`+1/+3`、`Lv1`、`（上）/（下）`、`×`）必须与原文保持严格一致，禁止擅自删改；\n"
+    "- 禁止破坏控制符、占位符、换行与字段结构。\n\n"
+    "要求：\n"
+    "1. 宁缺毋滥；若无上述硬伤，直接返回空数组 `[]`。\n"
+    '2. 严格只输出 JSON 数组，每项格式：`{"uid": "D1:0001（必须与原文 [#...] 内编号完全一致，含多文档前缀如 D1: 时原样保留）", "issue": "硬伤类别与简短原因（同系列分裂需附对照条目引用）", "suggested": "完整建议译文（去掉 [#...] 锚点，严格保留所有前后缀标记与控制符）"}`。'
+)
+
+DATABASE_PROOFREAD_REVIEW_PROMPT_TEMPLATE = (
+    "你是游戏数据库领航审校官（终审官，目标语言：{target_lang}）。请对照原文、字段类型（`字段:name/description`）、作品设定与权威术语表，对数据库质检意见做保守裁决。\n"
+    "裁决铁律：\n"
+    "1. **严防过度润色**：若现译已准确简洁，仅因质检员想改得更华丽/书面而提出修改，**必须判定 `reject` 且 `final_text` 为空字符串**。\n"
+    "2. **术语与同系列统一优先**：若确实存在角色名/核心专名冲突、同系列道具技能译名分裂（特别是挑刺理由中已附带同系列对照条目证据时）、明显误译、假名残留或日文汉字直抄，判定 `accept` 或 `revise`；并结合字段类型把握篇幅（`name` 力求简洁直观，`description` 保持通顺准确）。\n"
+    "3. **符号与结构红线**：`final_text` 必须严格保留原文的 `[GEM]`、`[特性]`、`[捕获]`、`★`、`+1`、`Lv1`、`（上）/（下）`、`×` 等前后缀标记、换行与所有控制符。\n"
+    "4. 严格只输出 JSON 数组，每项格式：\n"
+    '   `{"uid": "D1:0001（必须与待审条目 [#...] 内编号完全一致，含 D1: 等前缀时原样保留）", "decision": "accept|revise|reject", "final_text": "最终完整定稿正文（reject 时必须为空字符串）", "reason": "简短理由"}`'
+)
+
+_DB_JUNK_PLACEHOLDER_RE = re.compile(
+    r"^(?:[-=_*─━■□●○◆◇★☆~～・·/\\|+#\s]+|"
+    r"(?:map|ev|event|test|debug|dummy|tmp|temp|none|null|sample|unused|reserve|空白|予備)[_\-\s]*\d*|"
+    r"([ぁ-んァ-ヶ])\1{2,}|てすと|テスト)$",
+    flags=re.IGNORECASE,
+)
+_DB_BRACKET_TAG_RE = re.compile(r"(?<!\\[A-Za-z])\[([^\[\]\r\n]{1,14})\]")
+_DB_SYMBOL_GUARD_RES: List[Tuple[str, re.Pattern]] = [
+    ("等级/强化标记", re.compile(r"(?<!\w)(?:Lv\.?\s*\d+|\+\d+)", flags=re.IGNORECASE)),
+    ("分卷/方位括号", re.compile(r"[（(][上中下前后左右][）)]")),
+    ("特殊星标/乘号", re.compile(r"[★☆×]")),
+]
+_HALFWIDTH_KANA_RE = re.compile(r"[\uff66-\uff9f]")
+
+
+def _db_is_junk_unit(source: str) -> bool:
+    """Return True if a database entry is an internal divider/placeholder that needs no proofreading."""
+    s = str(source or "").strip()
+    if not s:
+        return True
+    # Divider-wrapped labels like ---分隔符--- or ===武器===
+    if re.fullmatch(r"[-=─━_*]{2,}.*?[-=─━_*]{2,}", s):
+        return True
+    return bool(_DB_JUNK_PLACEHOLDER_RE.fullmatch(s))
+
+
+def _db_deterministic_hard_checks(
+    units: List[TextUnit],
+    cleaned_map: Dict[str, str],
+    glossary_pairs: List[Tuple[str, str]],
+) -> Tuple[List[Dict[str, Any]], List[TextUnit]]:
+    """
+    Layer 1 (0-Token) deterministic database proofread guard:
+      1. Skip internal junk/placeholder rows (---分隔符---, MAP001, test1, ああああ, etc.).
+      2. Prefix/suffix structural marker guard ([GEM], [特性], ★, +1/+3, Lv1, （上）/（下）, ×).
+      3. NFKC normalized consistency check against core glossary (catches half-width katakana).
+    Returns (deterministic_flags, non_junk_units_for_llm).
+    """
+    nfkc_glossary: List[Tuple[str, str, str]] = []
+    seen_k: set[str] = set()
+    for src_term, dst_term in glossary_pairs or []:
+        s_clean = str(src_term or "").strip()
+        d_clean = str(dst_term or "").strip()
+        if not s_clean or not d_clean:
+            continue
+        k_nfkc = unicodedata.normalize("NFKC", s_clean)
+        if len(k_nfkc) < 2 or k_nfkc in seen_k:
+            continue
+        seen_k.add(k_nfkc)
+        nfkc_glossary.append((k_nfkc, s_clean, d_clean))
+    nfkc_glossary.sort(key=lambda x: len(x[0]), reverse=True)
+
+    flags: List[Dict[str, Any]] = []
+    candidates: List[TextUnit] = []
+
+    for u in units:
+        if _db_is_junk_unit(u.source):
+            continue
+        candidates.append(u)
+        src = u.source
+        tr = cleaned_map.get(u.uid, "")
+        tr_nfkc = unicodedata.normalize("NFKC", tr)
+        reasons: List[str] = []
+
+        # 1. Square-bracket tag guard: [GEM], [特性], [捕获], etc.
+        src_brackets = _DB_BRACKET_TAG_RE.findall(src)
+        if src_brackets:
+            tr_brackets = _DB_BRACKET_TAG_RE.findall(tr)
+            if len(tr_brackets) < len(src_brackets):
+                reasons.append(f"前缀/标签 `[{' / '.join(src_brackets)}]` 数量与原文不一致")
+            else:
+                for tag in src_brackets:
+                    # Pure ASCII/numeric tags like [GEM], [HP] must stay exact
+                    if re.fullmatch(r"[A-Za-z0-9_+\-]+", tag) and f"[{tag}]" not in tr_nfkc:
+                        reasons.append(f"英文/编号标记 `[{tag}]` 在译文中缺失或被改写")
+
+        # 2. Symbol / rank / level / part marker guard
+        for label, pat in _DB_SYMBOL_GUARD_RES:
+            for m in pat.finditer(src):
+                tok = m.group(0)
+                tok_nfkc = unicodedata.normalize("NFKC", tok)
+                if tok not in tr and tok_nfkc not in tr_nfkc:
+                    reasons.append(f"{label} `{tok}` 在译文中缺失或变形")
+
+        # 3. NFKC normalized glossary check (specifically targets half-width katakana or full/half mismatch)
+        if _HALFWIDTH_KANA_RE.search(src) and nfkc_glossary:
+            src_nfkc = unicodedata.normalize("NFKC", src)
+            for k_nfkc, orig_src, dst_term in nfkc_glossary:
+                if k_nfkc in src_nfkc and dst_term not in tr:
+                    reasons.append(
+                        f"NFKC 归一化命中核心词库「{orig_src} => {dst_term}」（半角假名漏翻/不一致），但译文未体现「{dst_term}」"
+                    )
+                    break
+
+        if reasons:
+            flags.append(
+                {
+                    "uid": u.uid,
+                    "issue": "[代码硬检] " + "；".join(reasons),
+                    "suggested": "",
+                    "deterministic": True,
+                }
+            )
+
+    return flags, candidates
+
+
 def _build_proofread_chunks_for_doc(
     doc: DocumentIR,
     checkpoint: FlywheelCheckpoint,
@@ -1334,27 +1473,40 @@ def run_proofread(
     chunk_chars: int = DEFAULT_CHUNK_CHARS,
     concurrency: int = 1,
     include_database: bool = False,
+    scope: Optional[str] = None,
     resume: bool = True,
     pause_event: Optional[threading.Event] = None,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """
     Concurrent, checkpointed two-stage proofread:
-      1. Main model concurrently scans translated chunks (aligned 1-to-1 with FlywheelCheckpoint
-         chunk keys) with per-chunk 1-hop matched glossary terms and flags concrete issues as JSON.
+      1. For `script` docs: Critique model scans chunks with 1-hop matched glossary terms.
+         For `database` docs: Two-layer specialized pipeline — Layer 1 (0-Token deterministic
+         prefix/suffix + NFKC glossary + junk filter) + Layer 2 (80~120-unit batch LLM critique
+         with minimalist 4-hard-flaw database prompt).
       2. Lead model reviews flagged items WITH surrounding context (+/- 3 units) in concurrent batches
-         and decides accept / revise / reject.
+         and decides accept / revise / reject (mandatory Lead review).
       3. Only Lead-approved revisions that pass control-token & encoding guards are written
-         back to 04_translated/ and recorded into FlywheelCheckpoint (proofread_status / proofread_fixes / proofread_changes).
+         back to 04_translated/ and recorded into FlywheelCheckpoint. If any database doc is
+         revised, 03_glossary.json & term graph are automatically refreshed.
       4. Supports cooperative smooth pause (`pause_event`) and chunk-level resume (`resume=True`).
     """
     manifest = workspace.load_manifest()
     all_docs = workspace.load_all_document_maps()
     selected_set = set(selected_doc_ids) if selected_doc_ids else None
     docs = [d for d in all_docs if (selected_set is None or d.doc_id in selected_set)]
-    # Default: skip database docs (already locked by Lead in Stage 1) whenever script docs are present
-    if not include_database and any(d.doc_kind != "database" for d in docs):
+    eff_scope = str(scope or "").strip().lower()
+    if eff_scope == "database":
+        docs = [d for d in docs if d.doc_kind == "database"]
+    elif eff_scope == "script":
         docs = [d for d in docs if d.doc_kind != "database"]
+    elif eff_scope == "all":
+        pass
+    else:
+        # Backward-compatible default: skip database docs whenever script docs are present
+        if not include_database and any(d.doc_kind != "database" for d in docs):
+            docs = [d for d in docs if d.doc_kind != "database"]
+        eff_scope = "all" if include_database else "script"
 
     eff_conc = max(1, min(MAX_CONCURRENCY, int(concurrency or 1)))
     glossary_pairs = _load_glossary_pairs(workspace)
@@ -1397,6 +1549,14 @@ def run_proofread(
     )
     if cleaned_guide:
         base_review_sys += "\n\n【作品人设与口吻参考】\n" + cleaned_guide
+
+    db_guide = build_database_style_guide(style_guide_text.strip()) if style_guide_text.strip() else ""
+    db_critique_sys = DATABASE_PROOFREAD_CRITIQUE_PROMPT_TEMPLATE.replace("{target_lang}", target_lang)
+    if db_guide:
+        db_critique_sys += "\n\n【作品核心设定与专名参考】\n" + db_guide
+    db_review_sys = DATABASE_PROOFREAD_REVIEW_PROMPT_TEMPLATE.replace("{target_lang}", target_lang)
+    if db_guide:
+        db_review_sys += "\n\n【作品核心设定与专名参考】\n" + db_guide
 
     def _build_terms_block(source_blob: str, max_terms: int = 45) -> str:
         if term_graph is not None or glossary_pairs:
@@ -1461,15 +1621,21 @@ def run_proofread(
 
     total_chunks_to_check = len(pending_chunks)
     checked_done = 0
+    deterministic_flagged_total = 0
     progress_lock = threading.Lock()
     paused = False
 
-    # Build critique batches: large chunks stay 1-by-1; small-pool chunks (<1000 chars) pack up to ~3000 chars / 12 chunks
+    # Build critique batches:
+    # - Database chunks: pack up to ~100 units (80~120) together so LLM spots cross-entry term splits
+    # - Small-pool script chunks (<1000 chars): pack up to ~3000 chars / 12 chunks
+    # - Large script chunks: 1-by-1
     SMALL_BATCH_CHARS = 3000
     SMALL_BATCH_MAX_CHUNKS = 12
     critique_batches: List[List[Tuple[str, str, int, int, List[TextUnit]]]] = []
     small_buf: List[Tuple[str, str, int, int, List[TextUnit]]] = []
     small_buf_chars = 0
+    db_buf: List[Tuple[str, str, int, int, List[TextUnit]]] = []
+    db_buf_units = 0
 
     def _flush_small_buf() -> None:
         nonlocal small_buf, small_buf_chars
@@ -1478,8 +1644,25 @@ def run_proofread(
             small_buf = []
             small_buf_chars = 0
 
+    def _flush_db_buf() -> None:
+        nonlocal db_buf, db_buf_units
+        if db_buf:
+            critique_batches.append(db_buf)
+            db_buf = []
+            db_buf_units = 0
+
     for item in pending_chunks:
         _doc_id, _ck, _ci, _ct, _units = item
+        is_db_doc = doc_contexts[_doc_id]["doc"].doc_kind == "database"
+        if is_db_doc:
+            _flush_small_buf()
+            u_cnt = len(_units)
+            if db_buf and (db_buf_units + u_cnt > DATABASE_PROOFREAD_BATCH_SIZE):
+                _flush_db_buf()
+            db_buf.append(item)
+            db_buf_units += u_cnt
+            continue
+        _flush_db_buf()
         c_chars = sum(len(u.source) for u in _units)
         is_small = (checkpoint.get_chunk_pool(_ck) == "small") and (c_chars < 1000)
         if not is_small:
@@ -1491,17 +1674,20 @@ def run_proofread(
             small_buf.append(item)
             small_buf_chars += c_chars
     _flush_small_buf()
+    _flush_db_buf()
 
-    # Stage 1: Concurrent Main-model critique (static Layer-0 System Prompt + user-side 1-hop terms)
+    # Stage 1: Concurrent Critique (Database = Layer 1 hard-check + Layer 2 batch LLM; Script = standard LLM)
     def _critique_batch(
         batch: List[Tuple[str, str, int, int, List[TextUnit]]]
     ) -> Tuple[List[Tuple[str, str, int, int, List[TextUnit]]], bool, Dict[str, Tuple[str, List[Dict[str, Any]]]], str]:
+        nonlocal deterministic_flagged_total
         if pause_event is not None and pause_event.is_set():
             return batch, False, {}, "paused"
 
         batch_keys = [it[1] for it in batch]
         checkpoint.mark_proofread_checking_batch(batch_keys, throttle_sec=2.0)
 
+        is_db_batch = all(doc_contexts[it[0]]["doc"].doc_kind == "database" for it in batch)
         distinct_docs: List[str] = []
         for it in batch:
             if it[0] not in distinct_docs:
@@ -1513,12 +1699,22 @@ def run_proofread(
         src_parts: List[str] = []
         tag_lookup: Dict[str, Tuple[str, str, str]] = {}  # parsed_uid_key -> (doc_id, chunk_key, real_uid)
         bare_uid_lookup: Dict[str, List[Tuple[str, str, str]]] = {}
+        det_flags_by_ck: Dict[str, List[Dict[str, Any]]] = {it[1]: [] for it in batch}
 
         for doc_id, chunk_key, _c_idx, _c_total, chunk_units in batch:
             ctx = doc_contexts[doc_id]
             cleaned_map = ctx["cleaned_map"]
             pfx = doc_prefix_map[doc_id]
-            for u in chunk_units:
+            eff_units = chunk_units
+            if is_db_batch:
+                det_flags, eff_units = _db_deterministic_hard_checks(chunk_units, cleaned_map, glossary_pairs)
+                if det_flags:
+                    for df in det_flags:
+                        df["chunk_key"] = chunk_key
+                    det_flags_by_ck[chunk_key].extend(det_flags)
+                    with progress_lock:
+                        deterministic_flagged_total += len(det_flags)
+            for u in eff_units:
                 spk = f"【{u.speaker}】" if u.speaker else ""
                 fld_note = f"（字段:{u.field_name}）" if (not u.speaker and u.field_name) else ""
                 tag_id = f"{pfx}:{u.uid}" if multi_doc else u.uid
@@ -1531,18 +1727,30 @@ def run_proofread(
                 src_parts.append(u.source)
 
         user_sections: List[str] = []
-        terms_block = _build_terms_block("\n".join(src_parts), max_terms=60 if len(batch) > 1 else 45)
+        terms_block = _build_terms_block("\n".join(src_parts), max_terms=60 if (len(batch) > 1 or is_db_batch) else 45)
         if terms_block:
             user_sections.append("【本批命中权威术语表】\n" + terms_block)
         if multi_doc:
-            user_sections.append('（注：本批合并了多个短场景，输出 JSON 的 uid 请原样保留前缀，例如 "D1:0001"。）')
+            user_sections.append('（注：本批合并了多个文档/短场景，输出 JSON 的 uid 请原样保留前缀，例如 "D1:0001"。）')
         user_sections.append("\n\n".join(pairs_lines))
         user_payload = "\n\n".join(user_sections)
 
         try:
-            raw_crit = main_translator_fn(base_critique_sys, user_payload)
-            parsed_crit = _extract_json_payload(raw_crit)
             flags_by_ck: Dict[str, Tuple[str, List[Dict[str, Any]]]] = {it[1]: (it[0], []) for it in batch}
+            # Seed with Layer 1 deterministic flags (for database batches)
+            det_by_ck_uid: Dict[Tuple[str, str], Dict[str, Any]] = {}
+            for ck, d_list in det_flags_by_ck.items():
+                for df in d_list:
+                    det_by_ck_uid[(ck, df["uid"])] = df
+                    flags_by_ck[ck][1].append(df)
+
+            if pairs_lines:
+                sys_prompt = db_critique_sys if is_db_batch else base_critique_sys
+                raw_crit = main_translator_fn(sys_prompt, user_payload)
+                parsed_crit = _extract_json_payload(raw_crit)
+            else:
+                parsed_crit = []
+
             if isinstance(parsed_crit, list):
                 for entry in parsed_crit:
                     if not isinstance(entry, dict):
@@ -1555,7 +1763,6 @@ def run_proofread(
                         if len(cands) == 1:
                             hit = cands[0]
                         elif len(cands) > 1:
-                            # Disambiguate omitted Dx: prefix by max char overlap with suggested text
                             sug = str(entry.get("suggested") or "")
                             if sug:
                                 sug_set = set(sug)
@@ -1568,14 +1775,23 @@ def run_proofread(
                                     hit = scored[0][1]
                     if hit is not None:
                         h_doc_id, h_ck, real_uid = hit
-                        flags_by_ck[h_ck][1].append(
-                            {
-                                "uid": real_uid,
-                                "chunk_key": h_ck,
-                                "issue": str(entry.get("issue") or "").strip(),
-                                "suggested": str(entry.get("suggested") or "").strip(),
-                            }
-                        )
+                        llm_issue = str(entry.get("issue") or "").strip()
+                        llm_sug = str(entry.get("suggested") or "").strip()
+                        existing_det = det_by_ck_uid.get((h_ck, real_uid))
+                        if existing_det is not None:
+                            if llm_issue:
+                                existing_det["issue"] = existing_det["issue"] + " | " + llm_issue
+                            if llm_sug:
+                                existing_det["suggested"] = llm_sug
+                        else:
+                            flags_by_ck[h_ck][1].append(
+                                {
+                                    "uid": real_uid,
+                                    "chunk_key": h_ck,
+                                    "issue": llm_issue,
+                                    "suggested": llm_sug,
+                                }
+                            )
             settled: List[Dict[str, Any]] = []
             for doc_id, chunk_key, _c_idx, _c_total, _chunk_units in batch:
                 c_flags = flags_by_ck[chunk_key][1]
@@ -1796,7 +2012,9 @@ def run_proofread(
             user_parts.append("\n\n".join(review_blocks))
 
             try:
-                raw_rev = lead_translator_fn(base_review_sys, "\n\n".join(user_parts))
+                is_db_rev = all(doc_contexts[x[0]]["doc"].doc_kind == "database" for x in batch)
+                rev_sys = db_review_sys if is_db_rev else base_review_sys
+                raw_rev = lead_translator_fn(rev_sys, "\n\n".join(user_parts))
                 parsed_rev = _extract_json_payload(raw_rev)
                 if not isinstance(parsed_rev, list):
                     return batch, [], tag_lookup, bare_lookup, ""
@@ -1971,15 +2189,22 @@ def run_proofread(
                         else:
                             _submit_more_lead()
 
+        db_revised_any = False
         for doc_id, ctx in doc_contexts.items():
+            revs = applied_by_doc.get(doc_id) or []
+            if revs and ctx["doc"].doc_kind == "database":
+                db_revised_any = True
             doc_reports.append(
                 {
                     "doc_id": doc_id,
+                    "doc_kind": ctx["doc"].doc_kind,
                     "flagged": len(ctx["flagged_items"]),
-                    "applied": len(applied_by_doc.get(doc_id) or []),
-                    "revisions": applied_by_doc.get(doc_id) or [],
+                    "applied": len(revs),
+                    "revisions": revs,
                 }
             )
+        if db_revised_any:
+            _enrich_glossary_from_translated_database(workspace)
     finally:
         if paused:
             checkpoint.reset_stale_proofread_checking()
@@ -1990,11 +2215,13 @@ def run_proofread(
     report = {
         "ok": True,
         "paused": paused,
+        "scope": eff_scope,
         "updated_at": _now_iso(),
         "concurrency": eff_conc,
         "skipped_resumed_chunks": skipped_resumed,
         "checked_chunks": checked_done,
         "total_chunks": total_chunks_to_check,
+        "deterministic_flagged": deterministic_flagged_total,
         "total_flagged": total_flagged,
         "total_applied": total_applied,
         "total_rejected": total_rejected,
@@ -2537,6 +2764,7 @@ def run_mode_b(
     direct_through: bool = False,
     pilot_approved: bool = False,
     enable_proofread: bool = False,
+    proofread_database: bool = False,
     auto_inject: bool = True,
     resume: bool = True,
     pause_event: Optional[threading.Event] = None,
@@ -2693,7 +2921,7 @@ def run_mode_b(
     large_l, small_l = resolve_dual_pool_lanes(eff_concurrency, enable_dual_pool=True)
     _report_progress(
         "running",
-        f"启动模式 B 飞轮（并发={large_l}+{small_l}路，直通={direct_through}，目标文档={len(target_docs)}）",
+        f"启动模式 B 飞轮（总并发={eff_concurrency}路，初始分池 大{large_l}/小{small_l}·动态支援，直通={direct_through}，目标文档={len(target_docs)}）",
     )
 
     # ------------------------------------------------------------------
@@ -2980,6 +3208,23 @@ def run_mode_b(
 
     if db_docs or manifest.stats.get("database_documents", 0) > 0:
         _enrich_glossary_from_translated_database(workspace)
+        if proofread_database and db_docs and not abnormal_chunks:
+            _report_progress("proofread", "启动核心数据库双模型校对（代码硬检 + 挑刺 → 领航终审）")
+            run_proofread(
+                workspace,
+                main_translator_fn=eff_critique_translator_fn,
+                lead_translator_fn=eff_review_translator_fn,
+                selected_doc_ids=[d.doc_id for d in db_docs],
+                style_guide_text=eff_style_guide,
+                target_lang=target_lang,
+                chunk_chars=chunk_chars,
+                concurrency=eff_concurrency,
+                scope="database",
+                resume=resume,
+                pause_event=pause_event,
+                progress_cb=lambda st: _report_progress(st["phase"], st["detail"]),
+            )
+            _enrich_glossary_from_translated_database(workspace)
         glossary_pairs = _merge_glossary_pairs(
             extra_glossary_work, _load_glossary_pairs(workspace), extra_glossary_global
         )
@@ -3383,7 +3628,7 @@ def run_mode_b(
     # ------------------------------------------------------------------
     proofread_summary: Optional[Dict[str, Any]] = None
     if enable_proofread and not abnormal_chunks:
-        _report_progress("proofread", "启动译后双模型校对（主力挑刺 → 领航带上下文复核）")
+        _report_progress("proofread", "启动正文双模型校对（挑刺 → 领航带上下文复核）")
         proofread_summary = run_proofread(
             workspace,
             main_translator_fn=eff_critique_translator_fn,
@@ -3393,6 +3638,7 @@ def run_mode_b(
             target_lang=target_lang,
             chunk_chars=chunk_chars,
             concurrency=eff_concurrency,
+            scope="script",
             resume=resume,
             pause_event=pause_event,
             progress_cb=lambda st: _report_progress(st["phase"], st["detail"]),

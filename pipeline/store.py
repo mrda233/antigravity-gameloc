@@ -561,6 +561,7 @@ class GameLocStore:
         return {
             "default_main_id": profiles[0]["id"] if profiles else "",
             "default_lead_id": "",
+            "default_critique_id": "",
             "profiles": profiles,
         }
 
@@ -573,10 +574,12 @@ class GameLocStore:
             cfg = ApiConfig.from_dict(raw, source="gameloc_config")
             item = cfg.to_storage_dict() if include_secrets else cfg.to_safe_dict()
             item["roles"] = list(raw.get("roles") or ["main"])
+            item["enabled"] = bool(raw.get("enabled", True))
             items.append(item)
         return {
             "default_main_id": str(doc.get("default_main_id") or ""),
             "default_lead_id": str(doc.get("default_lead_id") or ""),
+            "default_critique_id": str(doc.get("default_critique_id") or ""),
             "profiles": items,
         }
 
@@ -620,11 +623,17 @@ class GameLocStore:
         stored = cfg.to_storage_dict()
         roles = payload.get("roles")
         if isinstance(roles, list):
-            stored["roles"] = [str(r) for r in roles if str(r) in ("lead", "main")]
+            stored["roles"] = [str(r) for r in roles if str(r) in ("lead", "main", "critique")]
         elif existing_idx >= 0 and isinstance(profiles[existing_idx].get("roles"), list):
             stored["roles"] = list(profiles[existing_idx]["roles"])
         else:
             stored["roles"] = ["main"]
+        if "enabled" in payload:
+            stored["enabled"] = bool(payload.get("enabled"))
+        elif existing_idx >= 0 and "enabled" in profiles[existing_idx]:
+            stored["enabled"] = bool(profiles[existing_idx].get("enabled", True))
+        else:
+            stored["enabled"] = True
         if existing_idx >= 0:
             profiles[existing_idx] = stored
         else:
@@ -635,10 +644,52 @@ class GameLocStore:
             doc["default_main_id"] = pid
         if payload.get("set_default_lead"):
             doc["default_lead_id"] = pid
+        if payload.get("set_default_critique"):
+            doc["default_critique_id"] = pid
         _atomic_write_json(self.api_profiles_path, doc)
         safe = cfg.to_safe_dict()
         safe["roles"] = stored["roles"]
+        safe["enabled"] = stored["enabled"]
         return safe
+
+    def toggle_api_profile(self, profile_id: str, enabled: Optional[bool] = None) -> Dict[str, Any]:
+        doc = self._load_api_doc()
+        profiles: List[Dict[str, Any]] = list(doc.get("profiles", []))
+        found = False
+        new_state = True
+        for item in profiles:
+            if str(item.get("id")) == profile_id:
+                cur = bool(item.get("enabled", True))
+                new_state = (not cur) if enabled is None else bool(enabled)
+                item["enabled"] = new_state
+                found = True
+                break
+        if not found:
+            raise KeyError(f"未找到 API 节点：{profile_id}")
+        doc["profiles"] = profiles
+        _atomic_write_json(self.api_profiles_path, doc)
+        return {"id": profile_id, "enabled": new_state, "api_profiles": self.list_api_profiles()}
+
+    def clone_api_profile(self, profile_id: str) -> Dict[str, Any]:
+        doc = self._load_api_doc()
+        profiles: List[Dict[str, Any]] = list(doc.get("profiles", []))
+        src = next((p for p in profiles if str(p.get("id")) == profile_id), None)
+        if src is None:
+            raise KeyError(f"未找到 API 节点：{profile_id}")
+        cloned = dict(src)
+        cloned["id"] = f"api_{uuid.uuid4().hex[:8]}"
+        base_name = str(src.get("name") or src.get("model") or "节点").strip()
+        cloned["name"] = f"{base_name} (副本)"
+        cloned["enabled"] = bool(src.get("enabled", True))
+        cloned["roles"] = list(src.get("roles") or ["main"])
+        profiles.append(cloned)
+        doc["profiles"] = profiles
+        _atomic_write_json(self.api_profiles_path, doc)
+        cfg = ApiConfig.from_dict(cloned, source="gameloc_config")
+        safe = cfg.to_safe_dict()
+        safe["roles"] = cloned["roles"]
+        safe["enabled"] = cloned["enabled"]
+        return {"profile": safe, "api_profiles": self.list_api_profiles()}
 
     def delete_api_profile(self, profile_id: str) -> Dict[str, Any]:
         doc = self._load_api_doc()
@@ -648,15 +699,44 @@ class GameLocStore:
             doc["default_main_id"] = profiles[0]["id"] if profiles else ""
         if doc.get("default_lead_id") == profile_id:
             doc["default_lead_id"] = ""
+        if doc.get("default_critique_id") == profile_id:
+            doc["default_critique_id"] = ""
         _atomic_write_json(self.api_profiles_path, doc)
         return self.list_api_profiles()
 
-    def set_default_roles(self, main_id: Optional[str] = None, lead_id: Optional[str] = None) -> Dict[str, Any]:
+    def reorder_api_profiles(self, ordered_ids: List[str]) -> Dict[str, Any]:
+        doc = self._load_api_doc()
+        profiles: List[Dict[str, Any]] = list(doc.get("profiles", []))
+        by_id = {str(p.get("id")): p for p in profiles if isinstance(p, dict)}
+        new_list: List[Dict[str, Any]] = []
+        seen: set[str] = set()
+        for raw_id in ordered_ids or []:
+            pid = str(raw_id or "").strip()
+            if pid and pid in by_id and pid not in seen:
+                seen.add(pid)
+                new_list.append(by_id[pid])
+        for p in profiles:
+            pid = str(p.get("id")) if isinstance(p, dict) else ""
+            if pid and pid not in seen:
+                seen.add(pid)
+                new_list.append(p)
+        doc["profiles"] = new_list
+        _atomic_write_json(self.api_profiles_path, doc)
+        return self.list_api_profiles()
+
+    def set_default_roles(
+        self,
+        main_id: Optional[str] = None,
+        lead_id: Optional[str] = None,
+        critique_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         doc = self._load_api_doc()
         if main_id is not None:
             doc["default_main_id"] = str(main_id).strip()
         if lead_id is not None:
             doc["default_lead_id"] = str(lead_id).strip()
+        if critique_id is not None:
+            doc["default_critique_id"] = str(critique_id).strip()
         _atomic_write_json(self.api_profiles_path, doc)
         return self.list_api_profiles()
 
@@ -710,13 +790,18 @@ class GameLocStore:
             else (existing_guide.get("raw_archive_path", "") if existing_guide else "")
         ).strip()
 
+        raw_workspace = (
+            payload.get("workspace")
+            if "workspace" in payload
+            else (existing_guide.get("workspace") if existing_guide else "")
+        )
         item = {
             "id": gid,
             "name": str(payload.get("name") or (existing_guide.get("name") if existing_guide else "未命名规范")).strip(),
             "scope": scope,
             "summary": raw_summary,
             "is_default": bool(payload.get("is_default", existing_guide.get("is_default", False) if existing_guide else False)),
-            "workspace": str(payload.get("workspace") or (existing_guide.get("workspace") if existing_guide else "")).strip() if scope == "work" else "",
+            "workspace": str(raw_workspace or "").strip() if scope == "work" else "",
             "content": content_str,
             "glossary": glossary,
             "raw_archive_path": raw_archive_path,
@@ -775,10 +860,50 @@ class GameLocStore:
 
         return work_pairs, global_pairs
 
+    def bind_guide_workspace(self, guide_id: str, workspace: str) -> Optional[Dict[str, Any]]:
+        doc = self._load_guides_doc()
+        guides: List[Dict[str, Any]] = list(doc.get("work_guides", []))
+        target_ws = str(workspace or "").strip()
+        updated_item: Optional[Dict[str, Any]] = None
+        for i, g in enumerate(guides):
+            if isinstance(g, dict) and str(g.get("id")) == str(guide_id):
+                new_g = dict(g)
+                new_g["workspace"] = target_ws
+                new_g["updated_at"] = _now_iso()
+                guides[i] = new_g
+                updated_item = new_g
+                break
+        if updated_item is None:
+            return None
+        doc["work_guides"] = guides
+        _atomic_write_json(self.style_guides_path, doc)
+        return updated_item
+
     def delete_guide(self, guide_id: str, scope: str = "global") -> Dict[str, Any]:
         doc = self._load_guides_doc()
         key = "work_guides" if scope == "work" else "global_guides"
         doc[key] = [g for g in doc.get(key, []) if str(g.get("id")) != guide_id]
+        _atomic_write_json(self.style_guides_path, doc)
+        return self.list_guides()
+
+    def reorder_guides(self, scope: str, ordered_ids: List[str]) -> Dict[str, Any]:
+        doc = self._load_guides_doc()
+        key = "work_guides" if scope == "work" else "global_guides"
+        guides: List[Dict[str, Any]] = list(doc.get(key, []))
+        by_id = {str(g.get("id")): g for g in guides if isinstance(g, dict)}
+        new_list: List[Dict[str, Any]] = []
+        seen: set[str] = set()
+        for raw_id in ordered_ids or []:
+            gid = str(raw_id or "").strip()
+            if gid and gid in by_id and gid not in seen:
+                seen.add(gid)
+                new_list.append(by_id[gid])
+        for g in guides:
+            gid = str(g.get("id")) if isinstance(g, dict) else ""
+            if gid and gid not in seen:
+                seen.add(gid)
+                new_list.append(g)
+        doc[key] = new_list
         _atomic_write_json(self.style_guides_path, doc)
         return self.list_guides()
 

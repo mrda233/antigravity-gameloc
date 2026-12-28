@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import threading
 import time
@@ -301,8 +302,10 @@ def call_openai_compatible_messages(
 
     eff_timeout = float(timeout_override or cfg.timeout_sec or DEFAULT_TIMEOUT_SEC)
     last_err: Optional[Exception] = None
-    attempts = max(1, int(cfg.max_retries) + 1)
-    for attempt in range(attempts):
+    base_attempts = max(1, int(cfg.max_retries) + 1)
+    max_rate_limit_attempts = max(base_attempts, 6)
+    attempt = 0
+    while attempt < max_rate_limit_attempts:
         req = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=eff_timeout) as resp:
@@ -317,14 +320,40 @@ def call_openai_compatible_messages(
             if not isinstance(content, str) or not content.strip():
                 raise RuntimeError("API 返回空内容。")
             return content
-        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+        except urllib.error.HTTPError as exc:
             last_err = exc
-            if attempt + 1 < attempts:
-                time.sleep(min(4.0, float(1 << attempt)))
+            is_rate_limit = exc.code in (429, 503, 529)
+            limit = max_rate_limit_attempts if is_rate_limit else base_attempts
+            attempt += 1
+            if attempt < limit:
+                if is_rate_limit:
+                    retry_after_hdr = None
+                    try:
+                        retry_after_hdr = exc.headers.get("Retry-After") if exc.headers else None
+                    except Exception:
+                        retry_after_hdr = None
+                    delay = 0.0
+                    if retry_after_hdr:
+                        try:
+                            delay = max(0.5, min(30.0, float(retry_after_hdr)))
+                        except ValueError:
+                            delay = 0.0
+                    if delay <= 0.0:
+                        delay = min(16.0, float(2 << min(attempt - 1, 4))) + random.uniform(0.2, 1.0)
+                    time.sleep(delay)
+                else:
+                    time.sleep(min(4.0, float(1 << min(attempt - 1, 3))) + random.uniform(0.05, 0.25))
+                continue
+            break
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+            last_err = exc
+            attempt += 1
+            if attempt < base_attempts:
+                time.sleep(min(4.0, float(1 << min(attempt - 1, 3))) + random.uniform(0.05, 0.25))
                 continue
             break
 
-    raise RuntimeError(f"外部 API 请求失败（已重试 {attempts} 次）：{last_err}")
+    raise RuntimeError(f"外部 API 请求失败（已重试 {attempt} 次）：{last_err}")
 
 
 def call_openai_compatible(

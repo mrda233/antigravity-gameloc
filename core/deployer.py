@@ -202,6 +202,48 @@ def list_backups(workspace: GameWorkspace) -> List[Dict[str, Any]]:
     return records
 
 
+def delete_backup(workspace: GameWorkspace, backup_id: str) -> Dict[str, Any]:
+    """
+    Delete a historical deployment backup snapshot under 06_game_backup/.
+    The initial (oldest) original backup and the latest (current) backup are protected
+    and cannot be deleted.
+    """
+    bid = str(backup_id or "").strip()
+    if not bid:
+        raise ValueError("未指定要删除的备份 ID")
+
+    backups = list_backups(workspace)
+    if not backups:
+        raise FileNotFoundError(f"未找到任何部署备份：{backup_root_dir(workspace)}")
+
+    target_rec: Optional[Dict[str, Any]] = None
+    for rec in backups:
+        if rec.get("backup_id") == bid:
+            target_rec = rec
+            break
+    if target_rec is None:
+        raise FileNotFoundError(f"未找到指定备份 ID：{bid}")
+
+    latest_id = backups[0].get("backup_id")
+    initial_id = backups[-1].get("backup_id")
+    if bid == initial_id:
+        raise ValueError("最开始的原始备份受保护，不允许删除")
+    if bid == latest_id:
+        raise ValueError("当前最新一次备份受保护，不允许删除")
+
+    b_root = backup_root_dir(workspace).resolve()
+    target_dir = Path(target_rec["backup_dir"]).resolve()
+    if target_dir.parent != b_root or not target_dir.is_dir():
+        raise ValueError(f"非法备份路径，拒绝删除：{target_dir}")
+
+    shutil.rmtree(target_dir)
+    return {
+        "ok": True,
+        "deleted_backup_id": bid,
+        "remaining_count": len(backups) - 1,
+    }
+
+
 def rollback_patch(
     workspace: GameWorkspace,
     backup_id: Optional[str] = None,

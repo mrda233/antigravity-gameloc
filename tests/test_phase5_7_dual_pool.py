@@ -9,6 +9,7 @@ Phase 5.7 Unit Tests:
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 import tempfile
@@ -32,6 +33,7 @@ from pipeline.flywheel import (
     FlywheelCheckpoint,
     FlywheelExecutor,
     make_chunk_key,
+    normalize_concurrency_tier,
     resolve_dual_pool_lanes,
 )
 from pipeline.runner import (
@@ -95,17 +97,29 @@ def _init_minimal_workspace(root: Path, docs: List[DocumentIR]) -> GameWorkspace
 
 class TestPhase57DualPoolAndWaves(unittest.TestCase):
     def test_01_resolve_dual_pool_lanes_tiers(self) -> None:
-        self.assertEqual(MAX_CONCURRENCY, 8)
-        self.assertEqual(resolve_dual_pool_lanes(1), (1, 1))
-        self.assertEqual(resolve_dual_pool_lanes(2), (2, 1))
-        self.assertEqual(resolve_dual_pool_lanes(4), (4, 2))
-        self.assertEqual(resolve_dual_pool_lanes(8), (8, 2))
-        # Clamp above 8 and ensure total <= 10
-        l_hi, s_hi = resolve_dual_pool_lanes(16)
-        self.assertEqual((l_hi, s_hi), (8, 2))
-        self.assertLessEqual(l_hi + s_hi, 10)
+        self.assertEqual(MAX_CONCURRENCY, 16)
+        # 4 standard total-concurrency tiers (2 / 6 / 10 / 16)
+        self.assertEqual(resolve_dual_pool_lanes(2), (1, 1))
+        self.assertEqual(resolve_dual_pool_lanes(6), (5, 1))
+        self.assertEqual(resolve_dual_pool_lanes(10), (8, 2))
+        self.assertEqual(resolve_dual_pool_lanes(16), (12, 4))
+        # Dynamic small_pending capping & single-active-pool 100% allocation
+        self.assertEqual(resolve_dual_pool_lanes(16, large_pending=20, small_pending=2), (14, 2))
+        self.assertEqual(resolve_dual_pool_lanes(16, large_pending=20, small_pending=0), (16, 0))
+        self.assertEqual(resolve_dual_pool_lanes(16, large_pending=0, small_pending=10), (0, 10))
+        # Clamp above 16 and ensure total <= 16
+        l_hi, s_hi = resolve_dual_pool_lanes(32)
+        self.assertEqual((l_hi, s_hi), (12, 4))
+        self.assertLessEqual(l_hi + s_hi, 16)
+        # Legacy preference normalization (1/2/4/8 -> 2/2/6/10, 16 -> 16)
+        self.assertEqual(normalize_concurrency_tier(1), 2)
+        self.assertEqual(normalize_concurrency_tier(2), 2)
+        self.assertEqual(normalize_concurrency_tier(4), 6)
+        self.assertEqual(normalize_concurrency_tier(8), 10)
+        self.assertEqual(normalize_concurrency_tier(16), 16)
+        self.assertEqual(normalize_concurrency_tier(99), 16)
         # Single-pool fallback
-        self.assertEqual(resolve_dual_pool_lanes(4, enable_dual_pool=False), (4, 0))
+        self.assertEqual(resolve_dual_pool_lanes(6, enable_dual_pool=False), (6, 0))
 
     def test_02_stage1_four_wave_dependency_and_concurrency(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -306,8 +320,8 @@ class TestPhase57DualPoolAndWaves(unittest.TestCase):
                 large_lanes_used.add(c1["lane_id"])
 
             self.assertEqual(chunks_map[make_chunk_key("script_Tiny01", 1)]["pool"], "small")
-            # Lane 3 is the small-pool lane; verify it stole at least one large epoch
-            self.assertIn(3, large_lanes_used, f"Expected small lane 3 to steal a large epoch, used={large_lanes_used}")
+            # For total concurrency=2 (1 large + 1 small), Lane 2 is the small-pool lane; verify it stole a large epoch
+            self.assertIn(2, large_lanes_used, f"Expected small lane 2 to steal a large epoch, used={large_lanes_used}")
             self.assertTrue(any("小池支援大池" in s for s in progress_logs), f"No steal log found in {progress_logs}")
 
     def test_04_mcp_flywheel_matrix_dual_pool_response(self) -> None:
@@ -1027,6 +1041,437 @@ class TestPhase57DualPoolAndWaves(unittest.TestCase):
             # Also verify append_rgss3_extended_docs is idempotent (adds 0 when already present)
             res_dup = append_rgss3_extended_docs(ws)
             self.assertEqual(res_dup["total_added_units"], 0)
+
+    def test_12_api_profile_toggle_clone_and_4tier_prefs(self) -> None:
+        """Verify API toggle/clone actions (preserving secret key) and 4-tier concurrency prefs."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            srv = GameLocMcpServer(PLUGIN_ROOT, data_dir=root / "data")
+            ws_dir = root / "ws_prefs"
+            ws_dir.mkdir(parents=True, exist_ok=True)
+
+            # 1. Upsert API profile, then toggle off -> on, then clone
+            r_up = srv.tool_app_api_profiles(
+                {
+                    "action": "upsert",
+                    "profile": {
+                        "id": "api_demo",
+                        "name": "Demo Node",
+                        "base_url": "https://example.invalid/v1",
+                        "model": "demo-model",
+                        "api_key": "sk-unit-test-secret",
+                        "roles": ["main", "lead"],
+                    },
+                }
+            )["structuredContent"]
+            self.assertTrue(r_up["ok"])
+            self.assertTrue(r_up["profile"]["enabled"])
+
+            r_tog = srv.tool_app_api_profiles({"action": "toggle", "id": "api_demo"})["structuredContent"]
+            self.assertTrue(r_tog["ok"])
+            self.assertFalse(r_tog["enabled"])
+
+            r_clone = srv.tool_app_api_profiles({"action": "clone", "id": "api_demo"})["structuredContent"]
+            self.assertTrue(r_clone["ok"])
+            cloned_id = r_clone["profile"]["id"]
+            self.assertNotEqual(cloned_id, "api_demo")
+            self.assertIn("(副本)", r_clone["profile"]["name"])
+            # Cloned node preserves secret api_key internally
+            cloned_cfg = srv.store.get_api_profile(cloned_id)
+            self.assertIsNotNone(cloned_cfg)
+            assert cloned_cfg is not None
+            self.assertEqual(cloned_cfg.api_key, "sk-unit-test-secret")
+
+            # 2. Legacy concurrency prefs (1 / 4 / 8) map cleanly to 2 / 6 / 10, and 16 persists as 16
+            for raw_c, expected_c in ((1, 2), (4, 6), (8, 10), (16, 16)):
+                r_pref = srv.tool_app_style_guides(
+                    {"action": "save_ui_prefs", "workspace": str(ws_dir), "concurrency": raw_c}
+                )["structuredContent"]
+                self.assertEqual(r_pref["ui_prefs"]["concurrency"], expected_c)
+
+    def test_13_work_guide_workspace_binding_and_root_prefs(self) -> None:
+        """Verify work-guide bind/unbind workspace, default_workspace_root prefs, and create_dir=True."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            srv = GameLocMcpServer(PLUGIN_ROOT, data_dir=root / "data")
+            ws_root = root / "all_projects"
+            ws_new = ws_root / "demo_game_gameloc_ws"
+
+            # 1. Save default_workspace_root
+            r_root = srv.tool_app_style_guides(
+                {"action": "save_ui_prefs", "default_workspace_root": str(ws_root)}
+            )["structuredContent"]
+            self.assertEqual(r_root["ui_prefs"]["default_workspace_root"], str(ws_root))
+
+            # 2. select_workspace with create_dir=True creates folder on disk
+            self.assertFalse(ws_new.exists())
+            srv.tool_app_select_workspace({"workspace": str(ws_new), "create_dir": True})
+            self.assertTrue(ws_new.is_dir())
+
+            # 3. Create unbound work guide -> bind_workspace -> unbind via upsert("")
+            r_g = srv.tool_app_style_guides(
+                {
+                    "action": "upsert",
+                    "guide": {
+                        "id": "work_demo_bind",
+                        "name": "Demo Work Guide",
+                        "scope": "work",
+                        "workspace": "",
+                        "content": "作品译风规范正文",
+                    },
+                }
+            )["structuredContent"]
+            self.assertEqual(r_g["guide"]["workspace"], "")
+
+            r_bind = srv.tool_app_style_guides(
+                {"action": "bind_workspace", "id": "work_demo_bind", "workspace": str(ws_new)}
+            )["structuredContent"]
+            self.assertTrue(r_bind["ok"])
+            self.assertEqual(r_bind["guide"]["workspace"], str(ws_new))
+
+            r_unbind = srv.tool_app_style_guides(
+                {
+                    "action": "upsert",
+                    "guide": {
+                        "id": "work_demo_bind",
+                        "name": "Demo Work Guide",
+                        "scope": "work",
+                        "workspace": "",
+                        "content": "作品译风规范正文",
+                    },
+                }
+            )["structuredContent"]
+            self.assertEqual(r_unbind["guide"]["workspace"], "")
+
+    def test_14_workspace_labels_resolution_and_disambiguation(self) -> None:
+        """Verify _build_dashboard workspace_labels priority, fallback, work-guide inclusion, and disambiguation."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            srv = GameLocMcpServer(PLUGIN_ROOT, data_dir=root / "data")
+
+            # 1. Workspace with adapter_meta.game_title (highest priority)
+            ws_a = root / "folder_a_gameloc_ws"
+            ws_a.mkdir()
+            (ws_a / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "project_name": "FallbackProject",
+                        "adapter_meta": {"game_title": "天冥のコンキスタ"},
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            # 2. Duplicate game title via project_name (with _gameloc_ws suffix stripped) -> triggers disambiguation
+            ws_b = root / "folder_b_gameloc_ws"
+            ws_b.mkdir()
+            (ws_b / "manifest.json").write_text(
+                json.dumps({"project_name": "天冥のコンキスタ_gameloc_ws"}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+
+            # 3. Unextracted workspace (no manifest.json) -> fallback to folder name, has_game_name=False
+            ws_c = root / "raw_unextracted_ws"
+            ws_c.mkdir()
+
+            # 4. Workspace only referenced by a work guide (not in recent_workspaces)
+            ws_d = root / "guide_only_gameloc_ws"
+            ws_d.mkdir()
+            (ws_d / "manifest.json").write_text(
+                json.dumps({"project_name": "月陽炎 DVD Edition"}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+
+            # Record ws_c, ws_b, ws_a into recent_workspaces
+            srv.tool_app_select_workspace({"workspace": str(ws_c)})
+            srv.tool_app_select_workspace({"workspace": str(ws_b)})
+            srv.tool_app_select_workspace({"workspace": str(ws_a)})
+
+            srv.tool_app_style_guides(
+                {
+                    "action": "upsert",
+                    "guide": {
+                        "id": "work_guide_only",
+                        "name": "月陽炎规范",
+                        "scope": "work",
+                        "workspace": str(ws_d),
+                        "content": "规范正文",
+                    },
+                }
+            )
+
+            dash = srv._build_dashboard(str(ws_a))
+            labels = dash["workspace_labels"]
+
+            # Disambiguated duplicate game titles
+            info_a = labels[str(ws_a.resolve())]
+            info_b = labels[str(ws_b.resolve())]
+            self.assertTrue(info_a["has_game_name"])
+            self.assertTrue(info_b["has_game_name"])
+            self.assertEqual(info_a["game_name"], "天冥のコンキスタ")
+            self.assertEqual(info_b["game_name"], "天冥のコンキスタ")
+            self.assertEqual(info_a["display_name"], "天冥のコンキスタ (folder_a_gameloc_ws)")
+            self.assertEqual(info_b["display_name"], "天冥のコンキスタ (folder_b_gameloc_ws)")
+
+            # Fallback for unextracted workspace
+            info_c = labels[str(ws_c.resolve())]
+            self.assertFalse(info_c["has_game_name"])
+            self.assertEqual(info_c["game_name"], "")
+            self.assertEqual(info_c["display_name"], "raw_unextracted_ws")
+
+            # Work-guide-only workspace resolved cleanly without disambiguation
+            info_d = labels[str(ws_d)]
+            self.assertTrue(info_d["has_game_name"])
+            self.assertEqual(info_d["game_name"], "月陽炎 DVD Edition")
+            self.assertEqual(info_d["display_name"], "月陽炎 DVD Edition")
+
+    def test_15_detect_game_title_and_manual_override(self) -> None:
+        """Verify auto game-title detection (System.json / app.info / Game.ini / folder) and manual rename."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            srv = GameLocMcpServer(PLUGIN_ROOT, data_dir=root / "data")
+
+            # 1. RPG Maker System.json
+            g_mv = root / "mv_game_dir"
+            (g_mv / "data").mkdir(parents=True)
+            (g_mv / "data" / "System.json").write_text(
+                json.dumps({"gameTitle": "星屑のラビリンス"}, ensure_ascii=False), encoding="utf-8"
+            )
+            self.assertEqual(srv._detect_game_title(g_mv), ("星屑のラビリンス", "metadata"))
+
+            # 2. Unity app.info
+            g_unity = root / "unity_dir"
+            (g_unity / "MyGame_Data").mkdir(parents=True)
+            (g_unity / "MyGame_Data" / "app.info").write_text("StudioX\n無限ループ電車\n", encoding="utf-8")
+            self.assertEqual(srv._detect_game_title(g_unity), ("無限ループ電車", "metadata"))
+
+            # 3. Game.ini
+            g_ini = root / "rgss_dir"
+            g_ini.mkdir()
+            (g_ini / "Game.ini").write_text("[Game]\nTitle=落日の迷宮\n", encoding="utf-8")
+            self.assertEqual(srv._detect_game_title(g_ini), ("落日の迷宮", "metadata"))
+
+            # 4. Folder fallback
+            g_plain = root / "PlainADV_v1.0"
+            g_plain.mkdir()
+            self.assertEqual(srv._detect_game_title(g_plain), ("PlainADV_v1.0", "folder"))
+
+            # 5. Manual rename on unextracted workspace -> reflected in workspace_labels
+            ws_unext = root / "custom_ws"
+            ws_unext.mkdir()
+            r_sel = srv.tool_app_select_workspace(
+                {"workspace": str(ws_unext), "game_title": "手动命名作品"}
+            )["structuredContent"]
+            lbl = r_sel["workspace_labels"][str(ws_unext.resolve())]
+            self.assertTrue(lbl["has_game_name"])
+            self.assertEqual(lbl["game_name"], "手动命名作品")
+            self.assertEqual(lbl["display_name"], "手动命名作品")
+
+            # 6. Manual rename on extracted workspace updates manifest.adapter_meta.game_title
+            (ws_unext / "manifest.json").write_text(
+                json.dumps({"project_name": "OldFolderName", "adapter_meta": {}}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            r_sel2 = srv.tool_app_select_workspace(
+                {"workspace": str(ws_unext), "game_title": "修订后作品名"}
+            )["structuredContent"]
+            mf_after = json.loads((ws_unext / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(mf_after["adapter_meta"]["game_title"], "修订后作品名")
+            self.assertEqual(r_sel2["workspace_labels"][str(ws_unext.resolve())]["game_name"], "修订后作品名")
+
+    def test_16_reorder_and_critique_role_defaults(self) -> None:
+        """Verify Scheme B drag-reorder (guides + APIs) and 3-role API default_critique_id."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            srv = GameLocMcpServer(PLUGIN_ROOT, data_dir=root / "data")
+
+            # Upsert 3 API nodes with lead / main / critique roles
+            for pid, name, role, extra in (
+                ("api_lead", "Lead Node", "lead", {"set_default_lead": True}),
+                ("api_main", "Main Node", "main", {"set_default_main": True}),
+                ("api_crit", "Critique Node", "critique", {"set_default_critique": True}),
+            ):
+                srv.tool_app_api_profiles(
+                    {
+                        "action": "upsert",
+                        "profile": {
+                            "id": pid,
+                            "name": name,
+                            "base_url": "https://example.invalid/v1",
+                            "model": "m",
+                            "api_key": "sk-test",
+                            "roles": [role],
+                            **extra,
+                        },
+                    }
+                )
+
+            listed = srv.tool_app_api_profiles({"action": "list"})["structuredContent"]["api_profiles"]
+            self.assertEqual(listed["default_lead_id"], "api_lead")
+            self.assertEqual(listed["default_main_id"], "api_main")
+            self.assertEqual(listed["default_critique_id"], "api_crit")
+            self.assertEqual([p["id"] for p in listed["profiles"]], ["api_lead", "api_main", "api_crit"])
+
+            # Reorder API profiles
+            reordered = srv.tool_app_api_profiles(
+                {"action": "reorder", "ids": ["api_crit", "api_lead"]}
+            )["structuredContent"]["api_profiles"]
+            # Unlisted item api_main is preserved at the end
+            self.assertEqual([p["id"] for p in reordered["profiles"]], ["api_crit", "api_lead", "api_main"])
+
+            # Reorder work guides
+            for gid, gname in (("w1", "Work 1"), ("w2", "Work 2"), ("w3", "Work 3")):
+                srv.tool_app_style_guides(
+                    {"action": "upsert", "guide": {"id": gid, "name": gname, "scope": "work", "content": "x"}}
+                )
+            rg = srv.tool_app_style_guides(
+                {"action": "reorder", "scope": "work", "ids": ["w3", "w1"]}
+            )["structuredContent"]["style_guides"]
+            w_ids = [g["id"] for g in rg["work_guides"]]
+            self.assertEqual(w_ids[:2], ["w3", "w1"])
+            self.assertIn("w2", w_ids)
+
+    def test_17_database_two_layer_proofread_hard_checks(self) -> None:
+        """Verify Layer 1 deterministic database checks (prefix/suffix, NFKC katakana, junk skip) and Layer 2 batch prompt."""
+        from pipeline.runner import _db_deterministic_hard_checks, _db_is_junk_unit, run_proofread
+
+        # 1. Junk filter
+        for junk in ("---分隔符---", "MAP001", "test1", "ああああ", "===武器===", ""):
+            self.assertTrue(_db_is_junk_unit(junk), f"Expected junk: {junk!r}")
+        for keep in ("[GEM]火炎玉", "皮甲+1", "ｼｬﾙﾛｯﾄの剣"):
+            self.assertFalse(_db_is_junk_unit(keep), f"Should NOT be junk: {keep!r}")
+
+        # 2. Layer 1 deterministic checks
+        units = [
+            TextUnit(uid="0001", source="---分隔符---", field_name="name"),
+            TextUnit(uid="0002", source="[GEM]火炎玉+1", field_name="name"),
+            TextUnit(uid="0003", source="ｼｬﾙﾛｯﾄの剣", field_name="name"),
+            TextUnit(uid="0004", source="ポーション", field_name="name"),
+        ]
+        cleaned_map = {
+            "0001": "---分隔符---",
+            "0002": "火焰玉",  # missing [GEM] and +1
+            "0003": "沙洛特之剑",  # NFKC mismatch with シャルロット => 夏洛特
+            "0004": "回复药",  # clean
+        }
+        flags, cands = _db_deterministic_hard_checks(units, cleaned_map, [("シャルロット", "夏洛特")])
+        self.assertEqual([u.uid for u in cands], ["0002", "0003", "0004"])
+        flagged_uids = {f["uid"] for f in flags}
+        self.assertEqual(flagged_uids, {"0002", "0003"})
+
+        # 3. Full database-scoped run_proofread uses database critique/review prompts and applies Lead fix
+        with tempfile.TemporaryDirectory() as td:
+            ws = GameWorkspace(Path(td) / "ws")
+            ws.ensure_layout()
+            db_doc = DocumentIR(
+                doc_id="db_items",
+                doc_kind="database",
+                rel_txt_path="database/db_items.txt",
+                units=units,
+            )
+            mf = ProjectManifest(
+                project_name="DBProofDemo",
+                adapter_name="rpgmaker_rgss3",
+                engine_family="rpg",
+                state="extracted",
+                documents=[{"doc_id": db_doc.doc_id, "doc_kind": "database", "rel_txt_path": db_doc.rel_txt_path}],
+            )
+            ws.save_manifest(mf)
+            ws.save_document_map(db_doc)
+            ws.translated_path(db_doc).parent.mkdir(parents=True, exist_ok=True)
+            ws.translated_path(db_doc).write_text(
+                "\n\n".join(f"[#{u.uid}]\n{cleaned_map[u.uid]}" for u in units) + "\n",
+                encoding="utf-8",
+            )
+
+            seen_crit_sys: List[str] = []
+            seen_rev_sys: List[str] = []
+
+            def fake_crit(sys_p: str, user_p: str) -> str:
+                seen_crit_sys.append(sys_p)
+                return "[]"
+
+            def fake_rev(sys_p: str, user_p: str) -> str:
+                seen_rev_sys.append(sys_p)
+                return json.dumps(
+                    [
+                        {"uid": "0002", "decision": "revise", "final_text": "[GEM]火焰玉+1", "reason": "补回前缀与+1"},
+                    ],
+                    ensure_ascii=False,
+                )
+
+            rep = run_proofread(
+                ws,
+                main_translator_fn=fake_crit,
+                lead_translator_fn=fake_rev,
+                scope="database",
+                resume=False,
+            )
+            self.assertEqual(rep["scope"], "database")
+            self.assertGreaterEqual(rep["deterministic_flagged"], 1)
+            self.assertEqual(rep["total_applied"], 1)
+            self.assertTrue(any("严禁做文学润色" in s for s in seen_crit_sys))
+            self.assertTrue(any("游戏数据库领航审校官" in s for s in seen_rev_sys))
+            final_txt = ws.translated_path(db_doc).read_text(encoding="utf-8")
+            self.assertIn("[GEM]火焰玉+1", final_txt)
+
+    def test_18_delete_backup_protects_initial_and_latest(self) -> None:
+        from core.deployer import BACKUP_MANIFEST_NAME, backup_root_dir, delete_backup, list_backups
+        from mcp_app.mcp_server import GameLocMcpServer
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ws_dir = root / "ws"
+            ws = GameWorkspace(ws_dir)
+            ws.ensure_layout()
+            b_root = backup_root_dir(ws)
+
+            def _mk_bak(bid: str) -> None:
+                d = b_root / bid
+                (d / "files").mkdir(parents=True, exist_ok=True)
+                (d / "files" / "dummy.txt").write_text("ok", encoding="utf-8")
+                (d / BACKUP_MANIFEST_NAME).write_text(
+                    json.dumps(
+                        {
+                            "backup_id": bid,
+                            "created_at": "2026-12-28T10:00:00+08:00",
+                            "target_game_dir": str(root / "game"),
+                            "deployed_files": ["dummy.txt"],
+                            "backed_up_files": ["dummy.txt"],
+                            "added_files": [],
+                            "rolled_back": False,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+
+            _mk_bak("20261228_100001_0001")
+            _mk_bak("20261228_100002_0002")
+            _mk_bak("20261228_100003_0003")
+            self.assertEqual(len(list_backups(ws)), 3)
+
+            # Oldest (initial) backup is protected
+            with self.assertRaises(ValueError):
+                delete_backup(ws, "20261228_100001_0001")
+            # Latest (current) backup is protected
+            with self.assertRaises(ValueError):
+                delete_backup(ws, "20261228_100003_0003")
+
+            # Middle backup can be deleted via MCP tool
+            srv = GameLocMcpServer(plugin_root=Path(__file__).resolve().parents[1], data_dir=root / "data")
+            res = srv.tool_app_delete_backup({"workspace": str(ws_dir), "backup_id": "20261228_100002_0002"})
+            sc = res.get("structuredContent", {})
+            self.assertTrue(sc.get("ok"))
+            self.assertEqual(sc.get("deleted_backup_id"), "20261228_100002_0002")
+            self.assertEqual(sc.get("remaining_count"), 2)
+            self.assertEqual([b["backup_id"] for b in list_backups(ws)], ["20261228_100003_0003", "20261228_100001_0001"])
+
+            # Now only 2 backups remain; both are protected
+            with self.assertRaises(ValueError):
+                delete_backup(ws, "20261228_100001_0001")
+            with self.assertRaises(ValueError):
+                delete_backup(ws, "20261228_100003_0003")
 
 
 if __name__ == "__main__":
