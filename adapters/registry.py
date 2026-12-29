@@ -56,6 +56,7 @@ def create_default_registry() -> AdapterRegistry:
     from .adv.teatime_lovedeath import TeatimeLoveDeathAdapter
     from .adv.tyrano_asar import TyranoAsarAdapter
     from .adv.vntextpatch import VNTextPatchAdapter
+    from .rpg.avarice_dungeon import AvariceDungeonAdapter
     from .rpg.rpgmaker_mv_mz import RpgMakerMvMzAdapter
     from .rpg.rpgmaker_rgss import RpgMakerRgss3Adapter
     from .rpg.unity_assets import UnityAssetsAdapter
@@ -71,6 +72,7 @@ def create_default_registry() -> AdapterRegistry:
     reg.register(TeatimeLoveDeathAdapter())
     reg.register(PjadvAdapter())
     reg.register(TyranoAsarAdapter())
+    reg.register(AvariceDungeonAdapter())
     reg.register(RpgMakerMvMzAdapter())
     reg.register(UnityAssetsAdapter())
     reg.register(UnityXUnityAdapter())
