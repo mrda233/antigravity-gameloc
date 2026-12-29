@@ -18,6 +18,7 @@
 | `19` | `lucifen_lpk` | `adv` | `adapters/adv/lucifen_lpk.py` | 《SHUFFLE！Essence＋》 |
 | `20` | `artemis_pfs` | `adv` | `adapters/adv/artemis_pfs.py` | 《Princess×Princess》（Navel） |
 | `20` | `rpgmaker_mv_mz` | `rpg` | `adapters/rpg/rpgmaker_mv_mz.py` | RPG Maker MV / MZ 标准工程 |
+| `23` | `pjadv` | `adv` | `adapters/adv/pjadv.py` | 《Prism Ark》（プリズム・アーク，SoftDenchi DL 版） |
 | `28` | `unity_assets` | `rpg` | `adapters/rpg/unity_assets.py` | 《ぐるぐる痴漢電車》（Unity 3D + Mono） |
 | `30` | `unity_xunity` | `rpg` | `adapters/rpg/unity_text.py` | Unity XUnity 工程 |
 
@@ -171,7 +172,25 @@
 
 ---
 
-### 8. `tyrano_asar` / `rpgmaker_mv_mz` / `unity_xunity` & 外置 CLI 桥接
+### 8. `pjadv` — PJADV / Pajamas Soft（`GAMEDAT PAC2` / SoftDenchi 安全，ADV）
+- **实机验证**：《Prism Ark》（プリズム・アーク，FANZA SoftDenchi DL 版，32 份脚本全量汉化，正文/LOG/选项/存档全通）。
+- **底层格式**：
+  - `archive.dat`（`GAMEDAT PAC2` 归档）内含 `textdata.bin` 与 `scenario.dat`；根目录散落同名文件挂载优先级高于 `archive.dat`。
+  - `textdata.bin`（`PJADV_TF0001`）：流动密钥异或（`k = 0xC5`，每字节 `k = (k + 0x5C) & 0xFF`），字符串自偏移 `0x10` 起以双空字节（`00 00`）结尾。
+  - `scenario.dat`（`PJADV_SF0001`）：32-bit 字节码指令流，通过 `uint32` 字节偏移指向 `textdata.bin` 中的说话人与正文串。
+- **提取与回封思路（SoftDenchi 零触碰 + SJIS 隧道 + UIF 自动打包）**：
+  - 自动检测 `main.bin` / SoftDenchi 标记，**严禁修改 `p_ark200.exe` 与 `main.bin`**；回封产出散落 `textdata.bin` 与 `scenario.dat`（保持 `scenario.dat` 字节长度不变，仅原地刷新 `textdata.bin` 指针），可选 `repack_archive=True` 重打 `archive.dat`。
+  - **SJIS 隧道编码（`SjisTunnelCodec`）**：由于无法改 `.exe` 放宽 Shift-JIS 首字节判定，从 CP932 中精选 **6,728 个安全双字节供体槽位**（避开 `0xA1–0xDF` 半角片假名），将不在原生 CP932 内的简体汉字动态映射到供体槽位，使 `textdata.bin` 100% 保持合法 Shift-JIS 字节流。
+  - **零依赖纯 Python TTF 补丁（`build_sjis_tunnel_ttf`）**：不依赖 `fontTools`，直接改写 `cmap` Format 4（超 65,535B 时自动按 CP932 裁剪）、置位 `OS/2` `ulCodePageRange1` 的 CP932 标志（bit 17）、重写 `name` 表为 `PrismArkCN` 并重算校验和与 `head.checkSumAdjustment`。
+  - **UIF 目录级私有字体劫持（`write_uif_config` + `find_uif_proxy_dll`）**：`inject()` 自动生成 `uif_config.json`（`font_manager.enable: true`、`resource_files: ["PrismArkCN.ttf"]`、`spoof_creation.override_face: "PrismArkCN"`、`override_charset: 128`），并自动从 `assets/uif/` 随包复制 32 位 `winmm.dll`（兜底 `version.dll` / `dsound.dll`），无需安装系统字体或修改注册表即可同时接管正文（明朝）与 LOG（ゴシック）。
+- **关键避坑点**：
+  1. **隧道映射与 `.ttf` 必须同批次成套覆盖**：`SjisTunnelCodec.from_texts()` 按文本出现顺序动态分配槽位，每次重新 `inject` 后必须将 `textdata.bin`、`scenario.dat`、`PrismArkCN.ttf` 一起覆盖到游戏目录；若曾装过系统字体（方案 A 注册表映射），必须卸载系统里所有 `PrismArkCN*.ttf` 副本并还原 `FontSubstitutes`，防止系统旧字体覆盖目录私有字体造成错字。
+  2. **GBK 符号兼容**：日文原文含 `∃`/`♪`/`♡` 等 CP932 独有符号时，由 `core/validator.py` 的 `sanitize_for_target_encoding()` 自动归一并支持原文透传兜底，避免校对/校验无限重翻 `abnormal`。
+  3. **跨版本旧存档 UI 回调偏位**：PJADV `.sav` 为明文二进制，当前屏文字存为 18 字节/字形数组（不存 `textdata.bin` 偏移），但会保存 `SYS_ADV_WIN_BTN1..7` 及右键回调的 `scenario.dat` 跳转地址；若把不同发行版/旧补丁的存档直接迁入新版本，右键可能跳歪进 LOG 或无底图设置界面，对照新旧档 `SYS_ADV_WIN_BTN1` 相对槽位差值（《Prism Ark》2022 旧档与 DLVer 差 `-0x168` = 360 字节）批量平移即可无损迁移。
+
+---
+
+### 9. `tyrano_asar` / `rpgmaker_mv_mz` / `unity_xunity` & 外置 CLI 桥接
 - **`tyrano_asar`**：支持 Electron `resources/app.asar` 流式重打包与散落 `.ks` 剧本（实测《CompanyTrip》）。
 - **`rpgmaker_mv_mz`**：支持 MV（`www/data/*.json`）与 MZ（`data/*.json`），含 MZ 事件码 `101` 说话人、`401` 多行对话重排与 `gamefont.css`/`game.css` 中文字体注入。
 - **`unity_xunity`**：与 `XUnity.AutoTranslator` 映射表双向对接。

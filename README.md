@@ -16,9 +16,10 @@
 ### 1. 引擎工程层（`core/` + `adapters/`）
 - **自动引擎探测与后端锁定**：按优先级与置信度自动识别游戏引擎，并在 `manifest.json` 锁定「谁提取谁回封」，防止跨适配器误写。
 - **`[#0001]` 锚点双线编解码**（`core/ir_codec.py`）：`03_to_translate/`（原文本线）与 `04_translated/`（译文定稿线）分离，支持多行正文、只读说话人/字段展示前缀与安全剥离。
-- **回封前硬校验熔断器**（`core/validator.py` + `core/token_guard.py`）：回封前自动检查缺文件、漏锚点、重复/未知锚点、空译文、控制符计数（`adv` / `rpg` / `unity` 三套规则）与目标编码兼容性，任一硬错误即熔断拦截写盘。
+- **回封前硬校验熔断器**（`core/validator.py` + `core/token_guard.py`）：回封前自动检查缺文件、漏锚点、重复/未知锚点、空译文、控制符计数（`adv` / `rpg` / `unity` 三套规则）与目标编码兼容性（内置 `sanitize_for_target_encoding()` 对 `∃`/`♪` 等 CP932 独有符号自动归一与原文兜底），任一硬错误即熔断拦截写盘。
 - **双通道中文字体注入**：支持独立配置**主字体（UI，默认思源黑体 `Noto Sans SC`）**与**正文字体（默认思源宋体 `Noto Serif SC`）**，两侧均支持**「不注入（保留游戏原字体）」**（单侧不注入仅替换另一侧；两侧都不注入时自动取消勾选并置灰禁用注入按钮）；工作台对所有引擎常驻展示，未适配引擎自动置灰提示，目前已适配 `rpgmaker_rgss3`（`Main` 脚本前插入）、`rpgmaker_mv_mz`（`gamefont.css`/`game.css`）与双字体 `artemis_pfs`（独立 `.pfs.098` 覆盖包）。
 - **老式 ADV 引擎免转区（免 LE）GBK 补丁**：对硬编码 Shift-JIS 的 Win32 老引擎（Studio Mebius、Lucifen、Eushully AGE/SYS4 等），回封时自动产出修补后的 `.exe` 到 `05_patch_output/`（字符集 `0x80/0x01→0x86`、CRT `setlocale`、中文字体与越界兜底、双字节/半角片假名范围判定放宽、窗口标题局部修补），无需 Locale Emulator 即可原生清晰显示简体中文。
+- **SoftDenchi 安全 SJIS 隧道 + UIF 目录级字体劫持**（`pjadv`）：针对带加密壳严禁改动主程序的 Shift-JIS 引擎，零第三方依赖纯 Python 生成 CP932 供体隧道字库 `.ttf` 与 `uif_config.json`，并自动随包复制 `assets/uif/winmm.dll`，不碰 `.exe`/`main.bin`、不装系统字体、不改注册表即可正文/LOG/选项全显示简体中文。
 - **预览/全量双模式回封与安全部署回滚**（`core/deployer.py`）：支持**生成预览补丁**（仅回封已译文档快速验机）与**生成全量补丁**，KPI 实时标识补丁类型；部署前支持预演（Dry-run），自动备份至 `06_game_backup/`，面板支持**回滚上次**、**还原原版**（回到最初原始备份）以及历史备份列表**按任意快照单独回滚**，并**前后端双重保护最开始的原始备份与当前最新备份不可删除**。
 
 ### 2. 五步线性自动翻译与校对飞轮（`pipeline/` + `mcp_app/`）
@@ -49,7 +50,7 @@
 
 | 类别 | 已注册适配器（按优先级） |
 | :--- | :--- |
-| **纯 Python 原生 ADV** | `bgi_bsi`（BGI/Ethornell）、`eushully_sys4`（Eushully AGE/SYS4）、`miris_daf`（Studio Mebius DAF/SNR）、`tyrano_asar`（TyranoScript）、`lucifen_lpk`（Lucifen LPK1/SOB0）、`artemis_pfs`（Artemis Engine `pf8` `.pfs`/`.ast`） |
+| **纯 Python 原生 ADV** | `bgi_bsi`（BGI/Ethornell）、`eushully_sys4`（Eushully AGE/SYS4）、`miris_daf`（Studio Mebius DAF/SNR）、`tyrano_asar`（TyranoScript）、`lucifen_lpk`（Lucifen LPK1/SOB0）、`artemis_pfs`（Artemis Engine `pf8` `.pfs`/`.ast`）、`pjadv`（PJADV / Pajamas Soft，含 SoftDenchi 安全 + SJIS 隧道 + UIF 自动打包） |
 | **纯 Python 原生 RPG** | `rpgmaker_rgss3`（RPG Maker VX Ace）、`rpgmaker_mv_mz`（RPG Maker MV/MZ）、`unity_assets`（Unity 静态资产直改：UnityFS / TextAsset / UGUI / Mono DLL `#US`）、`unity_xunity`（Unity XUnity） |
 | **外置 CLI 桥接** | `msgtool`（Kirikiri/Artemis/CatSystem2/Majiro/WillPlus）、`vntextpatch`（RealLive/Siglus/AdvHD） |
 
@@ -74,8 +75,9 @@ antigravity-gameloc/
 ├── core/                          # 引擎无关核心层（IR/工作区/控制符守卫/熔断器/术语图谱/部署回滚）
 ├── adapters/
 │   ├── base.py & registry.py      # 适配器基类与自动路由注册表
-│   ├── adv/                       # bgi_bsi / eushully_sys4 / miris_daf / lucifen_lpk / artemis_pfs / tyrano_asar / msgtool / vntextpatch
+│   ├── adv/                       # bgi_bsi / eushully_sys4 / miris_daf / lucifen_lpk / artemis_pfs / pjadv / tyrano_asar / msgtool / vntextpatch
 │   └── rpg/                       # rpgmaker_rgss (+ rgss3a / ruby_marshal) / rpgmaker_mv_mz / unity_assets / unity_text
+├── assets/uif/                    # 可选内置 32 位 UIF 代理 DLL（如 winmm.dll，供 pjadv 自动随补丁打包）
 ├── pipeline/                      # 模式 B 五步流水线（api_client / store / flywheel / runner）
 ├── mcp_app/                       # 零依赖 MCP Server + 单文件侧边栏工作台（panel.html）
 ├── skills/gameloc/SKILL.md        # Antigravity Skill 执行协议
