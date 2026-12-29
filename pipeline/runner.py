@@ -1465,7 +1465,26 @@ def _build_proofread_chunks_for_doc(
             if ck and uids:
                 aligned.append((ck, [unit_by_uid[uid] for uid in uids]))
                 covered.update(uids)
-        if aligned and len(covered) >= len(doc.units):
+        if aligned:
+            remaining = [u for u in doc.units if u.uid not in covered]
+            if remaining:
+                # Some units (e.g. pre-locked via db_core_translated.json cache or glossary)
+                # may not appear in checkpoint chunk uid lists. Keep all existing checkpoint
+                # chunk keys intact so proofread_status writes back to the real UI matrix cells.
+                if is_db:
+                    target_idx = len(aligned) - 1
+                    for idx in range(len(aligned) - 1, -1, -1):
+                        if "__core#" in aligned[idx][0]:
+                            target_idx = idx
+                            break
+                    t_ck, t_units = aligned[target_idx]
+                    merged_uids = {u.uid for u in t_units} | {u.uid for u in remaining}
+                    aligned[target_idx] = (t_ck, [u for u in doc.units if u.uid in merged_uids])
+                else:
+                    extra_raw = _chunk_units(remaining, max_chars=chunk_chars)
+                    base_idx = len(aligned)
+                    for offset, extra_u in enumerate(extra_raw, start=1):
+                        aligned.append((make_chunk_key(doc.doc_id, base_idx + offset), extra_u))
             return aligned
 
     raw_chunks = _chunk_units_event_aware(doc, max_chars=chunk_chars)
@@ -1487,6 +1506,7 @@ def run_proofread(
     resume: bool = True,
     pause_event: Optional[threading.Event] = None,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    checkpoint: Optional[FlywheelCheckpoint] = None,
 ) -> Dict[str, Any]:
     """
     Concurrent, checkpointed two-stage proofread:
@@ -1521,7 +1541,7 @@ def run_proofread(
     eff_conc = max(1, min(MAX_CONCURRENCY, int(concurrency or 1)))
     glossary_pairs = _load_glossary_pairs(workspace)
     term_graph = load_workspace_term_graph(workspace)
-    checkpoint = FlywheelCheckpoint.load(workspace)
+    checkpoint = checkpoint if checkpoint is not None else FlywheelCheckpoint.load(workspace)
     checkpoint.reset_stale_proofread_checking()
 
     cleaned_guide = build_proofread_style_guide(style_guide_text.strip()) if style_guide_text.strip() else ""
@@ -1614,6 +1634,11 @@ def run_proofread(
         }
         total_for_doc = len(aligned_chunks)
         for c_idx, (chunk_key, chunk_units) in enumerate(aligned_chunks, start=1):
+            if (
+                chunk_key in checkpoint.data.get("chunks", {})
+                and checkpoint.get_chunk_status(chunk_key) in ("abnormal", "running")
+            ):
+                continue
             if resume:
                 pr_st = checkpoint.get_proofread_status(chunk_key)
                 if pr_st in ("passed", "fixed"):
@@ -1631,6 +1656,7 @@ def run_proofread(
 
     total_chunks_to_check = len(pending_chunks)
     checked_done = 0
+    failed_chunks = 0
     deterministic_flagged_total = 0
     progress_lock = threading.Lock()
     paused = False
@@ -1823,9 +1849,11 @@ def run_proofread(
         ok_c: bool,
         flags_by_ck: Dict[str, Tuple[str, List[Dict[str, Any]]]],
     ) -> int:
-        nonlocal checked_done
+        nonlocal checked_done, failed_chunks
         with progress_lock:
             checked_done += len(batch)
+            if not ok_c:
+                failed_chunks += len(batch)
             cur_done = checked_done
         if ok_c:
             for ck, (d_id, c_flags) in flags_by_ck.items():
@@ -2039,7 +2067,7 @@ def run_proofread(
             bare_lookup: Dict[str, List[Tuple[str, str, Dict[str, Any]]]],
             err: str,
         ) -> None:
-            nonlocal total_applied, total_rejected, done_review_batches
+            nonlocal total_applied, total_rejected, done_review_batches, failed_chunks
             done_review_batches += 1
             batch_cks = list(dict.fromkeys(x[1] for x in batch))
             dirty_docs: set = set()
@@ -2120,6 +2148,7 @@ def run_proofread(
                 chunk_pending_batches[ck] = max(0, chunk_pending_batches.get(ck, 1) - 1)
                 if chunk_pending_batches[ck] == 0:
                     if ck in failed_by_chunk:
+                        failed_chunks += 1
                         ready_settled.append({"chunk_key": ck, "status": "failed", "error": failed_by_chunk[ck]})
                     else:
                         c_changes = changes_by_chunk.get(ck) or []
@@ -2223,13 +2252,14 @@ def run_proofread(
             checkpoint.flush()
 
     report = {
-        "ok": True,
+        "ok": failed_chunks == 0,
         "paused": paused,
         "scope": eff_scope,
         "updated_at": _now_iso(),
         "concurrency": eff_conc,
         "skipped_resumed_chunks": skipped_resumed,
         "checked_chunks": checked_done,
+        "failed_chunks": failed_chunks,
         "total_chunks": total_chunks_to_check,
         "deterministic_flagged": deterministic_flagged_total,
         "total_flagged": total_flagged,
@@ -3030,7 +3060,7 @@ def run_mode_b(
     pre_stage1_tasks: List[ChunkTask] = []
     for doc in db_docs:
         t_path = workspace.translated_path(doc)
-        if resume and t_path.is_file():
+        if resume and t_path.is_file() and not checkpoint.has_incomplete_chunks(doc.doc_id):
             existing_issues, _ = validate_document(
                 doc, t_path.read_text(encoding="utf-8"), target_encoding=doc.encoding or manifest.encoding
             )
@@ -3142,7 +3172,7 @@ def run_mode_b(
 
         for doc in wave_docs:
             t_path = workspace.translated_path(doc)
-            if resume and t_path.is_file():
+            if resume and t_path.is_file() and not checkpoint.has_incomplete_chunks(doc.doc_id):
                 existing_issues, _ = validate_document(
                     doc, t_path.read_text(encoding="utf-8"), target_encoding=doc.encoding or manifest.encoding
                 )
@@ -3272,6 +3302,12 @@ def run_mode_b(
         _enrich_glossary_from_translated_database(workspace)
         pending_bulk_ids = {d.doc_id for d, _, _ in pending_bulk_db_docs}
         stage1_ready_db_ids = [d.doc_id for d in db_docs if d.doc_id not in pending_bulk_ids]
+        if proofread_database and script_docs:
+            seen_db_ids = set(stage1_ready_db_ids) | pending_bulk_ids
+            for d in all_docs:
+                if d.doc_kind == "database" and d.doc_id not in seen_db_ids and workspace.translated_path(d).is_file():
+                    stage1_ready_db_ids.append(d.doc_id)
+                    seen_db_ids.add(d.doc_id)
         if proofread_database and stage1_ready_db_ids and not abnormal_chunks:
             _report_progress("proofread", "启动核心数据库双模型校对（代码硬检 + 挑刺 → 终审复核）")
             db_pr_res = run_proofread(
@@ -3287,18 +3323,26 @@ def run_mode_b(
                 resume=resume,
                 pause_event=pause_event,
                 progress_cb=lambda st: _report_progress(st["phase"], st["detail"]),
+                checkpoint=checkpoint,
             )
-            if db_pr_res.get("paused"):
+            db_pr_failed = int(db_pr_res.get("failed_chunks") or 0)
+            if db_pr_res.get("paused") or db_pr_failed > 0:
+                is_failed = db_pr_failed > 0 and not db_pr_res.get("paused")
                 res = PipelineRunResult(
-                    ok=True,
+                    ok=not is_failed,
                     mode="B",
-                    state="paused",
+                    state="circuit_broken" if is_failed else "paused",
                     workspace=str(workspace.root),
                     translated_docs=translated_docs_count,
                     skipped_docs=skipped_docs_count,
                     total_chunks=total_chunks,
                     abnormal_chunks=abnormal_chunks,
-                    message="模式 B 已在核心数据库校对阶段安全暂停，断点已原子落盘。",
+                    circuit_broken=is_failed,
+                    message=(
+                        f"核心数据库校对/审核未全部完成（失败 {db_pr_failed} 块），已暂停进入后续翻译。"
+                        if is_failed
+                        else "模式 B 已在核心数据库校对阶段安全暂停，断点已原子落盘。"
+                    ),
                 )
                 save_pipeline_state(workspace, res.to_dict())
                 return res
@@ -3594,18 +3638,26 @@ def run_mode_b(
                 resume=resume,
                 pause_event=pause_event,
                 progress_cb=lambda st: _report_progress(st["phase"], st["detail"]),
+                checkpoint=checkpoint,
             )
-            if bulk_pr_res.get("paused"):
+            bulk_pr_failed = int(bulk_pr_res.get("failed_chunks") or 0)
+            if bulk_pr_res.get("paused") or bulk_pr_failed > 0:
+                is_failed = bulk_pr_failed > 0 and not bulk_pr_res.get("paused")
                 res = PipelineRunResult(
-                    ok=True,
+                    ok=not is_failed,
                     mode="B",
-                    state="paused",
+                    state="circuit_broken" if is_failed else "paused",
                     workspace=str(workspace.root),
                     translated_docs=translated_docs_count,
                     skipped_docs=skipped_docs_count,
                     total_chunks=total_chunks,
                     abnormal_chunks=abnormal_chunks,
-                    message="模式 B 已在批量数据库校对阶段安全暂停，断点已原子落盘。",
+                    circuit_broken=is_failed,
+                    message=(
+                        f"批量数据库校对/审核未全部完成（失败 {bulk_pr_failed} 块），已暂停进入正式剧情翻译。"
+                        if is_failed
+                        else "模式 B 已在批量数据库校对阶段安全暂停，断点已原子落盘。"
+                    ),
                 )
                 save_pipeline_state(workspace, res.to_dict())
                 return res
@@ -3624,7 +3676,7 @@ def run_mode_b(
 
     for doc in script_docs:
         t_path = workspace.translated_path(doc)
-        if resume and t_path.is_file():
+        if resume and t_path.is_file() and not checkpoint.has_incomplete_chunks(doc.doc_id):
             existing_issues, _ = validate_document(
                 doc, t_path.read_text(encoding="utf-8"), target_encoding=doc.encoding or manifest.encoding
             )
@@ -3751,6 +3803,7 @@ def run_mode_b(
             resume=resume,
             pause_event=pause_event,
             progress_cb=lambda st: _report_progress(st["phase"], st["detail"]),
+            checkpoint=checkpoint,
         )
 
     # ------------------------------------------------------------------

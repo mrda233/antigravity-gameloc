@@ -2,12 +2,79 @@
 
 from __future__ import annotations
 
+import unicodedata
 from typing import Dict, List, Optional, Tuple
 
 from .ir_codec import extract_unit_text, parse_anchored_text
 from .models import DocumentIR, ValidationIssue, ValidationReport
 from .token_guard import diff_tokens
 from .workspace import GameWorkspace
+
+# CP932 / Unicode symbols commonly preserved from Japanese VNs that are absent in GBK.
+_GBK_COMPAT_TRANS = str.maketrans(
+    {
+        "\u30fb": "·",   # ・
+        "\u2022": "·",   # •
+        "\u301c": "～",  # 〜
+        "\u2212": "-",   # −
+        "\u2013": "—",   # –
+        "\u266a": "☆",   # ♪
+        "\u266b": "☆",   # ♫
+        "\u2661": "☆",   # ♡
+        "\u2665": "★",   # ♥
+        "\u2203": "Ξ",   # ∃ (e.g. Prism Ark alien/monster screech)
+        "\u2200": "∨",   # ∀
+        "\u2202": "δ",   # ∂
+        "\u2207": "▽",   # ∇
+        "\u220b": "∈",   # ∋
+        "\u21d2": "→",   # ⇒
+        "\u21d4": "＝",  # ⇔
+        "\u00ac": "┐",   # ¬
+        "\u00a0": " ",
+        "\u200b": "",
+        "\ufeff": "",
+    }
+)
+
+
+def sanitize_for_target_encoding(text: str, encoding: str, source_text: str = "") -> str:
+    """Normalize known CP932/Unicode-only symbols into safe equivalents for legacy encodings like GBK.
+
+    Only characters in ``_GBK_COMPAT_TRANS`` or unencodable symbols that already appeared
+    verbatim in ``source_text`` are converted; unexpected LLM-invented unencodable characters
+    are left intact so ``validate_document`` still flags them.
+    """
+    enc_norm = (encoding or "utf-8").strip().lower().replace("_", "-")
+    if enc_norm not in ("gbk", "cp936", "gb2312"):
+        return text
+
+    norm = text.translate(_GBK_COMPAT_TRANS)
+    try:
+        norm.encode(encoding)
+        return norm
+    except UnicodeEncodeError:
+        pass
+
+    if not source_text:
+        return norm
+
+    src_chars = set(source_text)
+    out: List[str] = []
+    for ch in norm:
+        try:
+            ch.encode(encoding)
+            out.append(ch)
+        except UnicodeEncodeError:
+            if ch in src_chars:
+                nfkc = unicodedata.normalize("NFKC", ch)
+                try:
+                    nfkc.encode(encoding)
+                    out.append(nfkc)
+                except UnicodeEncodeError:
+                    out.append("□")
+            else:
+                out.append(ch)
+    return "".join(out)
 
 
 def validate_document(
@@ -75,6 +142,7 @@ def validate_document(
             has_speaker_prefix=bool(unit.speaker),
             field_name=unit.field_name,
         )
+        cleaned = sanitize_for_target_encoding(cleaned, encoding, source_text=unit.source)
         cleaned_map[unit.uid] = cleaned
 
         # Empty check

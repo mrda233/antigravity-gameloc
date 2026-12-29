@@ -16,7 +16,7 @@ ANCHOR_LINE_RE = re.compile(r"^\[#([A-Za-z0-9_-]+)\](?:[ \t](.*)|[ \t]*)$")
 
 # Structural comments / divider lines that are ignored when parsing translations back.
 IGNORED_STRUCTURAL_RE = re.compile(
-    r"^(?:###\s|-{6,}\s|={6,}\s|//\s)"
+    r"^(?:###\s|-{6,}\s|={6,}\s|//\s|===\s.+\s===$)"
 )
 
 # Leading speaker tag emitted for script units that carry a speaker in map.json.

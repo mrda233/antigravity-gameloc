@@ -52,6 +52,8 @@ def create_default_registry() -> AdapterRegistry:
     from .adv.lucifen_lpk import LucifenLpkAdapter
     from .adv.miris_daf import MirisDafAdapter
     from .adv.msgtool import MsgToolAdapter
+    from .adv.pjadv import PjadvAdapter
+    from .adv.teatime_lovedeath import TeatimeLoveDeathAdapter
     from .adv.tyrano_asar import TyranoAsarAdapter
     from .adv.vntextpatch import VNTextPatchAdapter
     from .rpg.rpgmaker_mv_mz import RpgMakerMvMzAdapter
@@ -66,6 +68,8 @@ def create_default_registry() -> AdapterRegistry:
     reg.register(EushullySys4Adapter())
     reg.register(LucifenLpkAdapter())
     reg.register(ArtemisPfsAdapter())
+    reg.register(TeatimeLoveDeathAdapter())
+    reg.register(PjadvAdapter())
     reg.register(TyranoAsarAdapter())
     reg.register(RpgMakerMvMzAdapter())
     reg.register(UnityAssetsAdapter())

@@ -350,6 +350,15 @@ class FlywheelCheckpoint:
             entry = self.data["chunks"].get(chunk_key)
             return str(entry.get("status") or "pending") if isinstance(entry, dict) else "pending"
 
+    def has_incomplete_chunks(self, doc_id: str) -> bool:
+        """Return True if any recorded checkpoint chunk for ``doc_id`` is not yet done/pilot."""
+        with self._lock:
+            for entry in self.data.get("chunks", {}).values():
+                if isinstance(entry, dict) and entry.get("doc_id") == doc_id:
+                    if str(entry.get("status") or "") not in ("done", "pilot"):
+                        return True
+            return False
+
     def get_chunk_translations(self, chunk_key: str) -> Dict[str, str]:
         with self._lock:
             entry = self.data["chunks"].get(chunk_key)

@@ -350,6 +350,99 @@ class TestDbProofreadMatrixStatus(unittest.TestCase):
         html = panel_path.read_text(encoding="utf-8")
         self.assertIn('id="chk-proofread-db" checked', html)
 
+    def test_db_partial_core_cache_preserves_chunk_key_and_marks_passed(self) -> None:
+        """When db_core_translated.json pre-locked some units, __core#0001 only lists the remaining unlocked uids."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws = GameWorkspace(root / "ws")
+            ws.ensure_layout()
+
+            units = [
+                TextUnit(uid="0001", source="悠", field_name="speaker_name"),
+                TextUnit(uid="0002", source="瑞乃", field_name="speaker_name"),
+                TextUnit(uid="0003", source="冬花", field_name="speaker_name"),
+                TextUnit(uid="0004", source="桜", field_name="speaker_name"),
+            ]
+            doc = DocumentIR(
+                doc_id="db_names",
+                doc_kind="database",
+                rel_txt_path="database/names.txt",
+                source_file="LoveDeath555.exe",
+                token_profile="adv",
+                encoding="gbk",
+                units=units,
+            )
+            tr_doc = DocumentIR(
+                doc_id="db_names",
+                doc_kind="database",
+                rel_txt_path="database/names.txt",
+                source_file="LoveDeath555.exe",
+                token_profile="adv",
+                encoding="gbk",
+                units=[
+                    TextUnit(uid="0001", source="悠", field_name="speaker_name"),
+                    TextUnit(uid="0002", source="瑞乃", field_name="speaker_name"),
+                    TextUnit(uid="0003", source="冬花", field_name="speaker_name"),
+                    TextUnit(uid="0004", source="樱", field_name="speaker_name"),
+                ],
+            )
+            ws.save_document_map(doc)
+            ws.to_translate_path(doc).write_text(format_anchored_text(doc), encoding="utf-8")
+            ws.translated_path(doc).write_text(format_anchored_text(tr_doc), encoding="utf-8")
+            ws.save_manifest(
+                ProjectManifest(
+                    project_name="MockPartialCore",
+                    game_dir=str(root / "game"),
+                    engine_family="adv",
+                    adapter_name="teatime_lovedeath",
+                    engine_label="TEATIME 3D ADV",
+                    encoding="gbk",
+                    state="extracted",
+                    documents=[
+                        {"doc_id": doc.doc_id, "doc_kind": "database", "rel_txt_path": doc.rel_txt_path, "unit_count": 4}
+                    ],
+                ),
+                new_state="extracted",
+            )
+
+            cp = FlywheelCheckpoint.load(ws)
+            cp.register_chunks(
+                [
+                    ChunkTask(
+                        chunk_key=make_chunk_key("db_names__core", 1),
+                        doc=doc,
+                        chunk_index=1,
+                        chunk_total=1,
+                        units=[units[0], units[3]],
+                        char_count=2,
+                        target_encoding="gbk",
+                    )
+                ]
+            )
+            cp.mark_done(
+                make_chunk_key("db_names__core", 1),
+                {"0001": "悠", "0004": "樱"},
+                lane_id=0,
+                epoch_id=0,
+                model="lead",
+            )
+
+            aligned = _build_proofread_chunks_for_doc(doc, cp)
+            self.assertEqual([ck for ck, _ in aligned], ["db_names__core#0001"])
+            self.assertEqual([u.uid for u in aligned[0][1]], ["0001", "0002", "0003", "0004"])
+
+            run_proofread(
+                ws,
+                main_translator_fn=lambda _s, _u: "[]",
+                lead_translator_fn=lambda _s, _u: "[]",
+                scope="database",
+                concurrency=1,
+                resume=False,
+            )
+
+            cp_after = FlywheelCheckpoint.load(ws)
+            self.assertEqual(cp_after.get_proofread_status("db_names__core#0001"), "passed")
+
 
 if __name__ == "__main__":
     unittest.main()
