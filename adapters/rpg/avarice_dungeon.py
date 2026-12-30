@@ -114,7 +114,8 @@ def _patch_gamefont_css(raw_css: str) -> str:
         "@font-face {\n"
         "    font-family: GameFont;\n"
         '    src: local("Microsoft YaHei"), local("Microsoft YaHei UI"), '
-        'local("SimHei"), local("Noto Sans CJK SC"), url("mplus-1m-regular.ttf");\n'
+        'local("SimHei"), local("Noto Sans CJK SC");\n'
+        "    unicode-range: U+4E00-9FFF, U+3000-303F, U+FF00-FFEF;\n"
         "}\n"
         f"{_FONT_PATCH_END}\n"
     )

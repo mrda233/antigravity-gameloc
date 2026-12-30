@@ -49,7 +49,7 @@ from core.ir_codec import format_anchored_text  # noqa: E402
 from core.models import DocumentIR, ExtractOptions, InjectOptions, TextUnit  # noqa: E402
 from core.term_graph import build_workspace_term_graph, load_workspace_term_graph  # noqa: E402
 from core.validator import validate_document, validate_workspace  # noqa: E402
-from core.workspace import GameWorkspace  # noqa: E402
+from core.workspace import CLEAN_MODES, GameWorkspace  # noqa: E402
 from pipeline.api_client import make_api_translator, test_api_connection  # noqa: E402
 from pipeline.flywheel import (  # noqa: E402
     DEFAULT_CONCURRENCY,
@@ -725,8 +725,52 @@ class GameLocMcpServer:
         ws_raw = str(args.get("workspace") or "").strip()
         if not game_dir_raw or not ws_raw:
             return _tool_result("缺少 game_dir 或 workspace 参数", {"ok": False, "error": "缺少 game_dir 或 workspace"}, is_error=True)
+
+        clean_mode = str(args.get("clean_mode") or "extract_only").strip().lower()
+        if clean_mode not in CLEAN_MODES:
+            err = f"不支持的 clean_mode：{clean_mode}（可选：{', '.join(CLEAN_MODES)}）"
+            return _tool_result(err, {"ok": False, "error": err}, is_error=True)
+        force = bool(args.get("force", False))
+
         game_dir = Path(game_dir_raw).resolve()
+        if not game_dir.exists():
+            err = f"游戏目录不存在：{game_dir}"
+            return _tool_result(err, {"ok": False, "error": err}, is_error=True)
+
         ws = GameWorkspace(ws_raw)
+        ws_key = os.path.normcase(str(ws.root))
+
+        # Guard 1: Running background translation/proofread/inject job mutex
+        with self._bg_lock:
+            bg_job = self._bg_jobs.get(ws_key)
+            inj_job = self._inject_jobs.get(ws_key)
+            bg_running = isinstance(bg_job, dict) and str(bg_job.get("status") or "") == "running"
+            inj_running = isinstance(inj_job, dict) and str(inj_job.get("status") or "") == "running"
+        if bg_running or inj_running:
+            err = "当前工作区有正在运行的翻译/校对或回封后台任务，请先暂停或等待任务完成后再重提。"
+            return _tool_result(
+                err,
+                {"ok": False, "error": err, "blocked_reason": "job_running"},
+                is_error=True,
+            )
+
+        # Guard 2: Deployed state hard block (unless force=True)
+        if clean_mode in ("extract_only", "full_reset") and not force:
+            is_deployed, deploy_reason = ws.has_active_deployment()
+            if is_deployed:
+                err = "当前游戏目录已部署补丁，请先点击「还原原版」后再重提，避免把已部署的中文当原文提取"
+                return _tool_result(
+                    err,
+                    {
+                        "ok": False,
+                        "error": err,
+                        "blocked_reason": "deployed",
+                        "deploy_reason": deploy_reason,
+                    },
+                    is_error=True,
+                )
+
+        # Resolve adapter BEFORE cleaning so detection errors never wipe existing files
         registry = create_default_registry()
         adapter_name = str(args.get("adapter") or "").strip() or None
         if adapter_name:
@@ -743,7 +787,15 @@ class GameLocMcpServer:
             include_markers=not bool(args.get("no_markers", False)),
             clean_ruby=bool(args.get("clean_ruby", False)),
         )
+
+        clean_ctx = ws.prepare_reextract(clean_mode=clean_mode)
         docs = adapter.extract(game_dir, ws, options=opts)
+        cleanup_summary = ws.reconcile_reextract(clean_ctx)
+
+        if clean_mode == "full_reset" or cleanup_summary.get("adapter_changed"):
+            with self._bg_lock:
+                self._bg_jobs.pop(ws_key, None)
+
         manifest = ws.load_manifest()
         explicit_title = str(args.get("game_title") or "").strip()
         if not explicit_title:
@@ -771,11 +823,15 @@ class GameLocMcpServer:
             "state": manifest.state,
             "stats": manifest.stats,
             "glossary_terms": glossary_count,
+            "clean_mode": clean_mode,
+            "cleanup_summary": cleanup_summary,
             "dashboard": dash,
         }
+        inv_cnt = len(cleanup_summary.get("invalidated_docs") or [])
+        extra_note = f" | invalidated={inv_cnt}" if inv_cnt > 0 else ""
         summary = (
-            f"[extract] adapter={adapter.name} | docs={len(docs)} | "
-            f"units={manifest.stats.get('total_units', 0)} | workspace={ws.root}"
+            f"[extract] adapter={adapter.name} | mode={clean_mode} | docs={len(docs)} | "
+            f"units={manifest.stats.get('total_units', 0)}{extra_note} | workspace={ws.root}"
         )
         return _tool_result(summary, payload)
 
@@ -2695,6 +2751,8 @@ class GameLocMcpServer:
                         "bsi": {"type": "string"},
                         "merge_h": {"type": "boolean"},
                         "clean_ruby": {"type": "boolean"},
+                        "clean_mode": {"type": "string", "enum": ["none", "extract_only", "full_reset"]},
+                        "force": {"type": "boolean"},
                         "allow_empty": {"type": "boolean"},
                         "output_name": {"type": "string"},
                         "target": {"type": "string"},
@@ -2715,7 +2773,7 @@ class GameLocMcpServer:
             {"name": "app_pick_folder", "title": "Pick Folder", "description": "App-only native OS folder picker.", "inputSchema": {"type": "object", "properties": {"title": {"type": "string"}, "initial_dir": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_select_workspace", "title": "Select Workspace", "description": "App-only workspace switcher.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "game_dir": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_detect_game", "title": "Detect Game", "description": "App-only engine detector.", "inputSchema": {"type": "object", "properties": {"game_dir": {"type": "string"}}}, "_meta": app_only},
-            {"name": "app_extract_game", "title": "Extract Game", "description": "App-only text extractor.", "inputSchema": {"type": "object", "properties": {"game_dir": {"type": "string"}, "workspace": {"type": "string"}, "adapter": {"type": "string"}, "merge_h": {"type": "boolean"}, "clean_ruby": {"type": "boolean"}}}, "_meta": app_only},
+            {"name": "app_extract_game", "title": "Extract Game", "description": "App-only text extractor with smart clean_mode (extract_only / full_reset / none) and deployment/job guards.", "inputSchema": {"type": "object", "properties": {"game_dir": {"type": "string"}, "workspace": {"type": "string"}, "adapter": {"type": "string"}, "merge_h": {"type": "boolean"}, "clean_ruby": {"type": "boolean"}, "game_title": {"type": "string"}, "clean_mode": {"type": "string", "enum": ["none", "extract_only", "full_reset"]}, "force": {"type": "boolean"}}}, "_meta": app_only},
             {"name": "app_validate_workspace", "title": "Validate Workspace", "description": "App-only validator.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "allow_empty": {"type": "boolean"}}}, "_meta": app_only},
             {"name": "app_inject_patch", "title": "Inject Patch", "description": "App-only patch injector.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "workspace": {"type": "string"}, "output_name": {"type": "string"}, "allow_empty": {"type": "boolean"}, "partial": {"type": "boolean"}, "background": {"type": "boolean"}, "rpg_font_enable": {"type": "boolean"}, "rpg_font_preset": {"type": "string"}, "rpg_font_custom": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_deploy_patch", "title": "Deploy Patch", "description": "App-only patch deployer.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "target": {"type": "string"}, "dry_run": {"type": "boolean"}}}, "_meta": app_only},

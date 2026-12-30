@@ -46,10 +46,25 @@ DATABASE_SPECS: Dict[str, List[str]] = {
     "States.json": ["name", "message1", "message2", "message3", "message4"],
 }
 
+# Whitelisted database <NoteTag: ...> tags carrying player-visible descriptions.
+DATABASE_NOTE_TAGS: Dict[str, List[str]] = {
+    "Items.json": ["拡張説明"],
+    "Skills.json": ["拡張説明"],
+    "Weapons.json": ["拡張説明"],
+    "Armors.json": ["拡張説明"],
+    "States.json": ["説明"],
+}
+
 # Whitelisted MZ plugin commands (code 357) carrying player-visible text.
-# Internal lookup keys (e.g. TRP_SkitMZ 'name' or TemplateEvent 'eventId') are strictly excluded.
+# Internal lookup keys (e.g. TRP_SkitMZ 'name', seName, filterId, shopName) are strictly excluded.
 PLUGIN_CMD_STRING_ARGS: Dict[Tuple[str, str], List[Tuple[str, str]]] = {
     ("TRP_SkitMZ", "name"): [("dispName", "speaker")],
+    ("LL_InfoPopupWIndow", "showMessage"): [("messageText", "popup")],
+}
+
+# Whitelisted MZ plugin commands (code 357) with @type note (JSON-quoted string) arguments.
+PLUGIN_CMD_NOTE_ARGS: Dict[Tuple[str, str], List[Tuple[str, str]]] = {
+    ("BookReader", "showBook"): [("textData", "book")],
 }
 
 PLUGIN_CMD_JSON_LIST_ARGS: Dict[Tuple[str, str], List[Tuple[str, str]]] = {
@@ -61,13 +76,127 @@ PLUGINS_JS_STRING_KEYS: Dict[str, List[str]] = {
     "ItemCombinationMZ": ["commandName", "requiredItemText", "combineText", "failureText"],
     "MNKR_SupponShopStockMZ": ["Label of stock Number", "Label of sold out"],
     "SimpleVoice": ["optionName"],
+    "TA_AdventureNoteMZ": ["AdvNoteMenuCommandName", "MainEventHeaderText", "SubEventHeaderText", "SubEventDetailHeaderText"],
+    "QuestSystem": ["MenuQuestText", "QuestOrderText", "QuestCancelText", "QuestReportText"],
+    "SceneSoundTest": ["commandName"],
+    "YKP_ItemComposition": ["menuListName", "compositionHelpSubText", "upgradeHelpSubText"],
+    "MNKR_Vitsuno_DifficultyMZ": ["Option Name", "1 : Name", "2 : Name", "3 : Name", "4 : Name", "5 : Name"],
+    "SkillTree": ["MenuSkillTreeText", "NeedSpText", "OpenedNodeText", "NodeOpenConfirmationText", "NodeOpenYesText", "NodeOpenNoText"],
+    "AlchemySystem": ["MenuAlchemyText", "NeedMaterialText", "NeedPriceText", "TargetItemText", "AlchemyYesText", "AlchemyNoText"],
+    "DarkPlasma_TextLog": ["choiceFormat", "choiceCancelText"],
+    "SealActorCommand": ["disableSign"],
+    "TinyGetInfoWndMZ": ["textGainItem", "textLoseItem"],
+    "LL_ShutdownAlert": ["dialogMsg"],
+    "NRP_MessageSpeed": ["OptionName"],
+    "FilterControllerMZ": ["enabledAll-Text"],
+    "Mano_StateWindowOnBattle": ["commandName"],
+    "MPP_SmoothBattleLog": ["Log Command"],
+    "ChangeEquipOnBattleMZ": ["commandName"],
 }
 
 PLUGINS_JS_NESTED_LIST_KEYS: Dict[str, List[Tuple[str, str]]] = {
     "ExtraWindow": [("WindowList", "Text")],
 }
 
+# Whitelisted deep nested paths inside plugins.js (supports multi-level JSON-stringified structs/arrays and @type note leaves).
+PLUGINS_JS_DEEP_PATHS: Dict[str, List[str]] = {
+    "TA_AdventureNoteMZ": [
+        "MainEvents[].MainEventTitle",
+        "MainEvents[].MainEventNote",
+        "SubEvents[].SubEventTitle",
+        "SubEvents[].SubEventStartNote",
+        "SubEvents[].SubEventClearNote",
+        "SubEvents[].SubEventProgress[].SubEventProgressNote",
+    ],
+    "QuestSystem": [
+        "QuestDatas[].Title",
+        "QuestDatas[].Place",
+        "QuestDatas[].DetailNote",
+        "QuestDatas[].Requester",
+        "Text.MenuQuestSystemText",
+        "Text.QuestOrderText",
+        "Text.QuestOrderYesText",
+        "Text.QuestOrderNoText",
+        "Text.QuestCancelText",
+        "Text.QuestCancelYesText",
+        "Text.QuestCancelNoText",
+        "Text.QuestReportText",
+        "Text.QuestReportYesText",
+        "Text.QuestReportNoText",
+        "Text.NothingQuestText",
+        "Text.GetRewardText",
+        "Text.ReachedLimitText",
+        "Text.HiddenTitleText",
+        "Text.AllCommandText",
+        "Text.QuestOrderCommandText",
+        "Text.OrderingQuestCommandText",
+        "Text.QuestCancelCommandText",
+        "Text.QuestReportCommandText",
+        "Text.ReportedQuestCommandText",
+        "Text.FailedQuestCommandText",
+        "Text.ExpiredQuestCommandText",
+        "Text.HiddenQuestCommandText",
+        "Text.NotOrderedStateText",
+        "Text.OrderingStateText",
+        "Text.ReportableStateText",
+        "Text.ReportedStateText",
+        "Text.FailedStateText",
+        "Text.ExpiredStateText",
+        "Text.RequesterText",
+        "Text.RewardText",
+        "Text.DifficultyText",
+        "Text.PlaceText",
+        "Text.TimeLimitText",
+        "Text.OrderingCountText",
+    ],
+    "SceneSoundTest": [
+        "categoryList[].name",
+        "categoryList[].audioList[].name",
+    ],
+    "YKP_ItemComposition": [
+        "compositionCategory[].categoryName",
+        "upgradeParamData[].name",
+    ],
+    "Mano_InputConfig": [
+        "gamepadConfigCommandText.jp",
+        "keyConfigCommandText.jp",
+        "saveCommand.jp",
+        "saveDescription.jp",
+        "resetCommand.jp",
+        "resetDescription.jp",
+        "WASDhelp.jp",
+        "changeKeyLayoutCommand.jp",
+        "exitCommand.jp",
+        "exitHelp.jp",
+        "mapperDelete.jp",
+        "GamepadIsNotConnectedText.jp",
+        "needButtonDetouchText.jp",
+        "basicOk.name.jp",
+        "basicOk.helpText.jp",
+        "basicCancel.name.jp",
+        "basicCancel.helpText.jp",
+        "basicShift.name.jp",
+        "basicShift.helpText.jp",
+        "basicMenu.name.jp",
+        "basicMenu.helpText.jp",
+        "basicEscape.name.jp",
+        "basicEscape.helpText.jp",
+        "basicPageup.name.jp",
+        "basicPageup.helpText.jp",
+        "basicPagedown.name.jp",
+        "basicPagedown.helpText.jp",
+        "extendsMapper[].name.jp",
+        "extendsMapper[].helpText.jp",
+    ],
+    "NRP_MessageSpeed": [
+        "MessageSpeedList[].Name",
+    ],
+}
+
 _PLUGINS_JS_RE = re.compile(r"^(.*?\$plugins\s*=\s*)(\[.*\])(\s*;?\s*)$", re.S)
+_BOOK_TITLE_RE = re.compile(r"<TITLE:([^>\r\n]+)>")
+_JP_CHAR_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+_NAMEPOP_RE = re.compile(r"<namePop:([^>,\r\n]+)")
 
 
 def _is_nonempty(val: Any) -> bool:
@@ -105,6 +234,31 @@ def _extract_database_json(filename: str, data: Any, fields: List[str]) -> Optio
                     },
                 )
             )
+        note_val = item.get("note")
+        if isinstance(note_val, str) and note_val:
+            for tag_name in DATABASE_NOTE_TAGS.get(filename, ()):
+                tag_re = re.compile(rf"<{re.escape(tag_name)}:([^>]+)>")
+                for m_idx, tm in enumerate(tag_re.finditer(note_val)):
+                    inner = tm.group(1)
+                    if not _is_nonempty(inner):
+                        continue
+                    seq += 1
+                    units.append(
+                        TextUnit(
+                            uid=f"{seq:04d}",
+                            source=inner,
+                            field_name=f"note_{tag_name}",
+                            context=f"{stem}#{item_id:04d}" if isinstance(item_id, int) else f"{stem}#{idx}",
+                            tokens=extract_critical_tokens(inner, profile="rpg"),
+                            meta={
+                                "json_file": filename,
+                                "op": "array_note_tag",
+                                "index": idx,
+                                "tag": tag_name,
+                                "match_index": m_idx,
+                            },
+                        )
+                    )
 
     if not units:
         return None
@@ -420,6 +574,80 @@ def _extract_command_list(
                             meta=meta,
                         )
                     )
+            for arg_key, fname in PLUGIN_CMD_NOTE_ARGS.get(p_key, ()):
+                raw_val = args_dict.get(arg_key)
+                if not isinstance(raw_val, str) or not raw_val.strip():
+                    continue
+                text_val, was_json_str = _unwrap_mz_note_str(raw_val)
+                if p_key[0] == "BookReader":
+                    tm = _BOOK_TITLE_RE.search(text_val)
+                    if tm is not None:
+                        title_val = tm.group(1)
+                        body_val = text_val[: tm.start()] + text_val[tm.end() :]
+                        if _is_nonempty(title_val):
+                            uid = _next_uid()
+                            meta = dict(container_meta)
+                            meta.update(
+                                {
+                                    "json_file": filename,
+                                    "op": "cmd_357_note_title",
+                                    "cmd_index": i,
+                                    "arg_key": arg_key,
+                                    "was_json_str": was_json_str,
+                                }
+                            )
+                            units.append(
+                                TextUnit(
+                                    uid=uid,
+                                    source=title_val,
+                                    field_name=f"{fname}_title",
+                                    tokens=extract_critical_tokens(title_val, profile="rpg"),
+                                    meta=meta,
+                                )
+                            )
+                        if _is_nonempty(body_val):
+                            uid = _next_uid()
+                            meta = dict(container_meta)
+                            meta.update(
+                                {
+                                    "json_file": filename,
+                                    "op": "cmd_357_note_body",
+                                    "cmd_index": i,
+                                    "arg_key": arg_key,
+                                    "was_json_str": was_json_str,
+                                }
+                            )
+                            units.append(
+                                TextUnit(
+                                    uid=uid,
+                                    source=body_val,
+                                    field_name=fname,
+                                    tokens=extract_critical_tokens(body_val, profile="rpg"),
+                                    meta=meta,
+                                )
+                            )
+                        continue
+                if _is_nonempty(text_val):
+                    uid = _next_uid()
+                    meta = dict(container_meta)
+                    meta.update(
+                        {
+                            "json_file": filename,
+                            "op": "cmd_357_note_arg",
+                            "cmd_index": i,
+                            "arg_key": arg_key,
+                            "was_json_str": was_json_str,
+                        }
+                    )
+                    units.append(
+                        TextUnit(
+                            uid=uid,
+                            source=text_val,
+                            field_name=fname,
+                            tokens=extract_critical_tokens(text_val, profile="rpg"),
+                            meta=meta,
+                        )
+                    )
             for arg_key, fprefix in PLUGIN_CMD_JSON_LIST_ARGS.get(p_key, ()):
                 raw_list = args_dict.get(arg_key)
                 parsed_list: Optional[List[Any]] = None
@@ -611,6 +839,75 @@ def _extract_map_json(filename: str, data: Any) -> Optional[DocumentIR]:
     )
 
 
+def _extract_map_namepops(map_entries: List[Tuple[str, Any]]) -> Optional[DocumentIR]:
+    """Extract deduplicated <namePop:...> event note labels across all Map*.json files."""
+    dedup_order: List[str] = []
+    targets_by_text: Dict[str, List[Dict[str, Any]]] = {}
+
+    for filename, data in map_entries:
+        if not isinstance(data, dict):
+            continue
+        events = data.get("events")
+        if not isinstance(events, list):
+            continue
+        for ev_idx, ev in enumerate(events):
+            if not isinstance(ev, dict):
+                continue
+            note = ev.get("note")
+            if not isinstance(note, str) or not note:
+                continue
+            for m in _NAMEPOP_RE.finditer(note):
+                label = m.group(1)
+                if not _is_nonempty(label) or not _JP_CHAR_RE.search(label):
+                    continue
+                if label not in targets_by_text:
+                    dedup_order.append(label)
+                    targets_by_text[label] = []
+                targets_by_text[label].append(
+                    {
+                        "json_file": filename,
+                        "event_index": ev_idx,
+                        "match_start": m.start(1),
+                        "match_end": m.end(1),
+                    }
+                )
+
+    if not dedup_order:
+        return None
+
+    units: List[TextUnit] = []
+    for seq, label in enumerate(dedup_order, start=1):
+        tgts = targets_by_text[label]
+        first = tgts[0]
+        ctx = f"{Path(first['json_file']).stem}#ev{first['event_index']}"
+        if len(tgts) > 1:
+            ctx += f" (+{len(tgts) - 1})"
+        units.append(
+            TextUnit(
+                uid=f"{seq:04d}",
+                source=label,
+                field_name="namePop",
+                context=ctx,
+                tokens=extract_critical_tokens(label, profile="rpg"),
+                meta={
+                    "op": "map_event_namepop",
+                    "targets": tgts,
+                },
+            )
+        )
+
+    return DocumentIR(
+        doc_id="db_MapNamePops",
+        doc_kind="database",
+        rel_txt_path="database/MapNamePops.txt",
+        source_file="Map*.json",
+        token_profile="rpg",
+        encoding="utf-8",
+        units=units,
+        meta={"file_kind": "map_namepops"},
+    )
+
+
 def _resolve_cmd_list(root: Any, meta: Dict[str, Any]) -> List[Dict[str, Any]]:
     container = meta["container"]
     if container == "common_event":
@@ -622,15 +919,33 @@ def _resolve_cmd_list(root: Any, meta: Dict[str, Any]) -> List[Dict[str, Any]]:
     raise ValueError(f"未知命令容器类型：{container}")
 
 
+def _unwrap_mz_note_str(raw_val: str) -> Tuple[str, bool]:
+    """Unwrap an MZ @type note JSON-quoted string (e.g. '"line1\\nline2"') if applicable."""
+    s = raw_val.strip()
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        try:
+            decoded = json.loads(s)
+            if isinstance(decoded, str):
+                return decoded, True
+        except json.JSONDecodeError:
+            pass
+    return raw_val, False
+
+
 def _apply_units_to_json(root: Any, pairs: List[Tuple[TextUnit, str]]) -> None:
     cmd_blocks: List[Tuple[List[Dict[str, Any]], int, int, int, str]] = []
     cmd_357_lists: Dict[Tuple[int, int, str], Tuple[List[Dict[str, Any]], List[Tuple[int, str]]]] = {}
+    cmd_357_note_parts: Dict[Tuple[int, int, str], Tuple[List[Dict[str, Any]], bool, Dict[str, str]]] = {}
+    note_tag_edits: Dict[Tuple[int, str], Dict[int, str]] = {}
+    namepop_edits: Dict[int, List[Tuple[int, int, str]]] = {}
 
     for unit, new_text in pairs:
         m = unit.meta
         op = m["op"]
         if op == "array_field":
             root[int(m["index"])][m["field"]] = new_text
+        elif op == "array_note_tag":
+            note_tag_edits.setdefault((int(m["index"]), str(m["tag"])), {})[int(m["match_index"])] = new_text
         elif op == "root_field":
             root[m["field"]] = new_text
         elif op == "root_list_item":
@@ -648,6 +963,16 @@ def _apply_units_to_json(root: Any, pairs: List[Tuple[TextUnit, str]]) -> None:
         elif op == "cmd_357_arg":
             cmd_list = _resolve_cmd_list(root, m)
             cmd_list[int(m["cmd_index"])]["parameters"][3][str(m["arg_key"])] = new_text
+        elif op == "cmd_357_note_arg":
+            cmd_list = _resolve_cmd_list(root, m)
+            encoded = json.dumps(new_text, ensure_ascii=False) if m.get("was_json_str") else new_text
+            cmd_list[int(m["cmd_index"])]["parameters"][3][str(m["arg_key"])] = encoded
+        elif op in ("cmd_357_note_title", "cmd_357_note_body"):
+            cmd_list = _resolve_cmd_list(root, m)
+            key = (id(cmd_list), int(m["cmd_index"]), str(m["arg_key"]))
+            entry = cmd_357_note_parts.setdefault(key, (cmd_list, bool(m.get("was_json_str")), {}))
+            part_key = "title" if op == "cmd_357_note_title" else "body"
+            entry[2][part_key] = new_text
         elif op == "cmd_357_json_list":
             cmd_list = _resolve_cmd_list(root, m)
             key = (id(cmd_list), int(m["cmd_index"]), str(m["arg_key"]))
@@ -658,8 +983,54 @@ def _apply_units_to_json(root: Any, pairs: List[Tuple[TextUnit, str]]) -> None:
             cmd_blocks.append(
                 (cmd_list, int(m["cmd_start"]), int(m["cmd_end"]), int(m["cmd_code"]), new_text)
             )
+        elif op == "map_event_namepop_target":
+            namepop_edits.setdefault(int(m["event_index"]), []).append(
+                (int(m["match_start"]), int(m["match_end"]), new_text)
+            )
         else:
             raise ValueError(f"未知回封操作：{op}")
+
+    for ev_idx, spans in namepop_edits.items():
+        ev = root["events"][ev_idx]
+        note_str = ev.get("note") or ""
+        for start_pos, end_pos, repl_text in sorted(spans, key=lambda x: x[0], reverse=True):
+            safe_label = (
+                repl_text.replace("\r\n", "")
+                .replace("\n", "")
+                .replace("\r", "")
+                .replace(">", "＞")
+                .replace(",", "，")
+            )
+            note_str = note_str[:start_pos] + safe_label + note_str[end_pos:]
+        ev["note"] = note_str
+
+    for (item_idx, tag_name), repl_by_m_idx in note_tag_edits.items():
+        note_str = root[item_idx].get("note") or ""
+        tag_re = re.compile(rf"<{re.escape(tag_name)}:([^>]+)>")
+        counter = [0]
+
+        def _repl(match: re.Match[str]) -> str:
+            cur = counter[0]
+            counter[0] += 1
+            if cur in repl_by_m_idx:
+                safe_inner = repl_by_m_idx[cur].replace(">", "＞")
+                return f"<{tag_name}:{safe_inner}>"
+            return match.group(0)
+
+        root[item_idx]["note"] = tag_re.sub(_repl, note_str)
+
+    for (_list_id, cmd_idx, arg_key), (cmd_list, was_json_str, parts) in cmd_357_note_parts.items():
+        args_dict = cmd_list[cmd_idx]["parameters"][3]
+        raw_val = args_dict.get(arg_key, "")
+        orig_text, orig_was_json = _unwrap_mz_note_str(raw_val) if isinstance(raw_val, str) else ("", False)
+        tm = _BOOK_TITLE_RE.search(orig_text)
+        orig_title = tm.group(1) if tm is not None else ""
+        orig_body = (orig_text[: tm.start()] + orig_text[tm.end() :]) if tm is not None else orig_text
+        final_title = parts["title"].replace(">", "＞") if "title" in parts else orig_title
+        final_body = parts["body"] if "body" in parts else orig_body
+        combined = f"<TITLE:{final_title}>{final_body}"
+        use_json = was_json_str or orig_was_json
+        args_dict[arg_key] = json.dumps(combined, ensure_ascii=False) if use_json else combined
 
     for (_list_id, cmd_idx, arg_key), (cmd_list, edits) in cmd_357_lists.items():
         args_dict = cmd_list[cmd_idx]["parameters"][3]
@@ -779,6 +1150,38 @@ def _extract_plugins_js(rel_file: str, raw_text: str) -> Optional[DocumentIR]:
                         )
                     )
 
+        for path_expr in PLUGINS_JS_DEEP_PATHS.get(pname, ()):
+            tokens = path_expr.split(".")
+            for concrete_steps, raw_leaf in _walk_plugins_deep(params, tokens, []):
+                if not isinstance(raw_leaf, str) or not raw_leaf.strip():
+                    continue
+                text_val, was_json_str = _unwrap_mz_note_str(raw_leaf)
+                if not _is_nonempty(text_val):
+                    continue
+                if pname == "Mano_InputConfig" and not _JP_CHAR_RE.search(text_val):
+                    continue
+                seq += 1
+                leaf_key = str(concrete_steps[-1])
+                ctx_path = ".".join(f"[{s}]" if isinstance(s, int) else str(s) for s in concrete_steps).replace(".[", "[")
+                units.append(
+                    TextUnit(
+                        uid=f"{seq:04d}",
+                        source=text_val,
+                        field_name=leaf_key,
+                        context=f"{pname}.{ctx_path}",
+                        tokens=extract_critical_tokens(text_val, profile="rpg"),
+                        meta={
+                            "op": "plugins_js_deep",
+                            "rel_file": rel_file,
+                            "plugin_index": p_idx,
+                            "plugin_name": pname,
+                            "param_key": str(concrete_steps[0]),
+                            "steps": concrete_steps,
+                            "was_json_str": was_json_str,
+                        },
+                    )
+                )
+
     if not units:
         return None
     return DocumentIR(
@@ -793,12 +1196,67 @@ def _extract_plugins_js(rel_file: str, raw_text: str) -> Optional[DocumentIR]:
     )
 
 
+def _walk_plugins_deep(
+    node: Any,
+    tokens: List[str],
+    prefix: List[Any],
+) -> List[Tuple[List[Any], Any]]:
+    """Walk an MZ plugin parameters tree where intermediate dicts/lists may be JSON-encoded strings."""
+    if not tokens:
+        return [(prefix, node)]
+    cur = node
+    if isinstance(cur, str):
+        s = cur.strip()
+        if (s.startswith("{") and s.endswith("}")) or (s.startswith("[") and s.endswith("]")):
+            try:
+                cur = json.loads(s)
+            except json.JSONDecodeError:
+                return []
+        else:
+            return []
+    tok = tokens[0]
+    rest = tokens[1:]
+    if tok.endswith("[]"):
+        key = tok[:-2]
+        if not isinstance(cur, dict) or key not in cur:
+            return []
+        arr = cur[key]
+        if isinstance(arr, str):
+            try:
+                arr = json.loads(arr)
+            except json.JSONDecodeError:
+                return []
+        if not isinstance(arr, list):
+            return []
+        out: List[Tuple[List[Any], Any]] = []
+        for idx, elem in enumerate(arr):
+            out.extend(_walk_plugins_deep(elem, rest, prefix + [key, idx]))
+        return out
+    if not isinstance(cur, dict) or tok not in cur:
+        return []
+    return _walk_plugins_deep(cur[tok], rest, prefix + [tok])
+
+
+def _set_plugins_deep_value(node: Any, steps: List[Any], new_leaf: str) -> Any:
+    """Immutably update a nested value at ``steps``, preserving JSON-stringified wrappers at every level."""
+    if not steps:
+        return new_leaf
+    was_str = isinstance(node, str)
+    cur = json.loads(node) if was_str else (list(node) if isinstance(node, list) else dict(node))
+    head, tail = steps[0], steps[1:]
+    cur[head] = _set_plugins_deep_value(cur[head], tail, new_leaf)
+    if was_str:
+        return json.dumps(cur, ensure_ascii=False, separators=(",", ":"))
+    return cur
+
+
 def _apply_units_to_plugins_js(raw_text: str, pairs: List[Tuple[TextUnit, str]]) -> str:
     parsed = _parse_plugins_js(raw_text)
     if parsed is None:
         raise ValueError("无法解析 plugins.js 中的 $plugins JSON 数组")
     prefix, plugins_list, suffix = parsed
     nested_groups: Dict[Tuple[int, str], List[Tuple[int, str, str]]] = {}
+    deep_edits: List[Tuple[int, List[Any], str]] = []
 
     for unit, new_text in pairs:
         m = unit.meta
@@ -811,6 +1269,9 @@ def _apply_units_to_plugins_js(raw_text: str, pairs: List[Tuple[TextUnit, str]])
             nested_groups.setdefault((p_idx, param_key), []).append(
                 (int(m["item_index"]), str(m["field_key"]), new_text)
             )
+        elif op == "plugins_js_deep":
+            encoded = json.dumps(new_text, ensure_ascii=False) if m.get("was_json_str") else new_text
+            deep_edits.append((p_idx, list(m["steps"]), encoded))
         else:
             raise ValueError(f"未知 plugins.js 回封操作：{op}")
 
@@ -829,6 +1290,11 @@ def _apply_units_to_plugins_js(raw_text: str, pairs: List[Tuple[TextUnit, str]])
             outer[item_idx] = json.dumps(obj, ensure_ascii=False, separators=(",", ":")) if was_str else obj
         plugins_list[p_idx]["parameters"][param_key] = json.dumps(
             outer, ensure_ascii=False, separators=(",", ":")
+        )
+
+    for p_idx, steps, encoded_leaf in deep_edits:
+        plugins_list[p_idx]["parameters"] = _set_plugins_deep_value(
+            plugins_list[p_idx]["parameters"], steps, encoded_leaf
         )
 
     rendered = prefix + json.dumps(plugins_list, ensure_ascii=False, indent=2) + suffix
@@ -1003,10 +1469,19 @@ class RpgMakerMvMzAdapter(GameAdapter):
             if doc:
                 docs.append(doc)
 
-        for map_fp in sorted(unpacked_data_dir.glob("Map[0-9][0-9][0-9].json")):
-            doc = _extract_map_json(map_fp.name, json.loads(map_fp.read_text(encoding="utf-8-sig")))
+        map_entries: List[Tuple[str, Any]] = []
+        for map_fp in sorted(unpacked_data_dir.glob("Map*.json")):
+            if map_fp.name == "MapInfos.json" or not re.match(r"^Map\d+\.json$", map_fp.name):
+                continue
+            map_data = json.loads(map_fp.read_text(encoding="utf-8-sig"))
+            map_entries.append((map_fp.name, map_data))
+            doc = _extract_map_json(map_fp.name, map_data)
             if doc:
                 docs.append(doc)
+
+        namepop_doc = _extract_map_namepops(map_entries)
+        if namepop_doc:
+            docs.append(namepop_doc)
 
         # 2B. Optional whitelisted plugins.js UI labels & plugin .talk scripts
         rel_js_sub = "www/js" if variant == "MV" else "js"
@@ -1105,12 +1580,32 @@ class RpgMakerMvMzAdapter(GameAdapter):
                 if unit.uid not in uid_map:
                     raise RuntimeError(f"缺少锚点译文：{doc.doc_id} [#{unit.uid}]")
                 op = str(unit.meta.get("op", ""))
-                if op in ("plugins_js_param", "plugins_js_nested_list"):
+                if op in ("plugins_js_param", "plugins_js_nested_list", "plugins_js_deep"):
                     rel_f = str(unit.meta["rel_file"])
                     by_plugins_js.setdefault(rel_f, []).append((unit, uid_map[unit.uid]))
                 elif op == "talk_line":
                     rel_f = str(unit.meta["rel_file"])
                     by_talk_file.setdefault(rel_f, []).append((unit, uid_map[unit.uid]))
+                elif op == "map_event_namepop":
+                    trans_val = uid_map[unit.uid]
+                    for tgt in unit.meta.get("targets") or []:
+                        jfile = str(tgt["json_file"])
+                        by_file.setdefault(jfile, []).append(
+                            (
+                                TextUnit(
+                                    uid=unit.uid,
+                                    source=unit.source,
+                                    meta={
+                                        "json_file": jfile,
+                                        "op": "map_event_namepop_target",
+                                        "event_index": int(tgt["event_index"]),
+                                        "match_start": int(tgt["match_start"]),
+                                        "match_end": int(tgt["match_end"]),
+                                    },
+                                ),
+                                trans_val,
+                            )
+                        )
                 else:
                     jfile = str(unit.meta["json_file"])
                     by_file.setdefault(jfile, []).append((unit, uid_map[unit.uid]))

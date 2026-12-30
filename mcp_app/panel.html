@@ -819,8 +819,9 @@ label.chk input { accent-color: var(--accent-primary); }
           </div>
         </div>
         <div class="action-bar">
-          <div class="row">
+          <div class="row" style="gap:8px;">
             <button class="btn btn-primary" id="btn-extract">一键提取</button>
+            <button class="btn btn-sm btn-ghost" id="btn-extract-full-reset" title="清空已提取文本、已翻译文与飞轮缓存，重新探测引擎并从头提取（不会删除游戏原版备份）">清空重提</button>
           </div>
           <div class="row" style="gap:14px;">
             <label class="chk" id="bgi-option-wrap" style="display:none;"><input type="checkbox" id="chk-merge-h" /> BGI 内联 H 子脚本</label>
@@ -1875,6 +1876,24 @@ label.chk input { accent-color: var(--accent-primary); }
         <button class="btn btn-sm" id="btn-gg-guard-once">仅本次继续</button>
         <button class="btn btn-sm btn-primary" id="btn-gg-guard-bind">绑定到当前工作区并继续</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL 8B: FULL RESET EXTRACT CONFIRM ==================== -->
+<div id="modal-full-reset-extract" class="modal-backdrop">
+  <div class="modal-dialog" style="max-width:460px;">
+    <div class="modal-header">
+      <button class="btn btn-sm" data-close="modal-full-reset-extract">取消</button>
+      <div class="modal-title">确认彻底清空并重提</div>
+      <div style="width:52px;"></div>
+    </div>
+    <div class="modal-body" style="gap:10px;">
+      <div id="full-reset-extract-msg" class="notice" style="line-height:1.6;"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-sm" data-close="modal-full-reset-extract">取消</button>
+      <button class="btn btn-sm btn-danger-outline" id="btn-confirm-full-reset-extract">确认清空并重提</button>
     </div>
   </div>
 </div>
@@ -4305,15 +4324,21 @@ label.chk input { accent-color: var(--accent-primary); }
       }
     } catch (e) { showToast(e.message); }
   });
-  $("btn-extract").addEventListener("click", async () => {
+  async function runExtractGame(cleanMode) {
     const gameDir = $("inp-game-dir").value.trim();
     const ws = $("inp-workspace").value.trim();
     if (!gameDir || !ws) return showToast("请选择游戏目录和工作区目录");
-    showToast("正在提取，请稍候...");
+    const mode = cleanMode || "extract_only";
+    const btnMain = $("btn-extract");
+    const btnReset = $("btn-extract-full-reset");
+    if (btnMain) btnMain.disabled = true;
+    if (btnReset) btnReset.disabled = true;
+    showToast(mode === "full_reset" ? "正在彻底清空并重新提取，请稍候..." : "正在智能覆盖提取，请稍候...");
     try {
       const r = await callTool("app_extract_game", {
         game_dir: gameDir,
         workspace: ws,
+        clean_mode: mode,
         merge_h: $("chk-merge-h").checked,
         clean_ruby: $("chk-clean-ruby").checked,
         game_title: draftGameTitle || undefined
@@ -4323,9 +4348,52 @@ label.chk input { accent-color: var(--accent-primary); }
       selectedDocIds.clear();
       docSelectionLoadedWs = null;
       if (r.dashboard) renderDashboard(r.dashboard);
-      showToast("提取完成：" + (r.stats ? r.stats.total_units : 0) + " 条");
-    } catch (e) { showToast("提取失败: " + e.message, 4000); }
+      const totalUnits = r.stats ? r.stats.total_units : 0;
+      const cs = (r.cleanup_summary && typeof r.cleanup_summary === "object") ? r.cleanup_summary : null;
+      const invCnt = cs && Array.isArray(cs.invalidated_docs) ? cs.invalidated_docs.length : 0;
+      let msg = (mode === "full_reset" ? "清空重提完成：" : "提取完成：") + totalUnits + " 条";
+      if (mode === "extract_only" && cs) {
+        if (cs.adapter_changed) {
+          msg += "（引擎已变更，已自动清理旧译文）";
+        } else if (invCnt > 0) {
+          msg += "（已自动失效 " + invCnt + " 份变动旧译文）";
+        }
+      }
+      showToast(msg, invCnt > 0 ? 4500 : 3200);
+    } catch (e) {
+      showToast("提取失败: " + e.message, 4500);
+    } finally {
+      if (btnMain) btnMain.disabled = false;
+      if (btnReset) btnReset.disabled = false;
+    }
+  }
+  $("btn-extract").addEventListener("click", async () => {
+    await runExtractGame("extract_only");
   });
+  if ($("btn-extract-full-reset")) {
+    $("btn-extract-full-reset").addEventListener("click", async () => {
+      const gameDir = $("inp-game-dir").value.trim();
+      const ws = $("inp-workspace").value.trim();
+      if (!gameDir || !ws) return showToast("请选择游戏目录和工作区目录");
+      const prog = (dashboard && dashboard.workspace_info && dashboard.workspace_info.progress) || {};
+      const readyDocs = Number(prog.ready_docs) || 0;
+      if (readyDocs > 0) {
+        const msgEl = $("full-reset-extract-msg");
+        if (msgEl) {
+          msgEl.textContent = "将清空所有已提取文本与 " + readyDocs + " 份已翻译文件，并重新探测引擎；游戏原版备份不会被删除。";
+        }
+        openModal("modal-full-reset-extract");
+      } else {
+        await runExtractGame("full_reset");
+      }
+    });
+  }
+  if ($("btn-confirm-full-reset-extract")) {
+    $("btn-confirm-full-reset-extract").addEventListener("click", async () => {
+      closeModal("modal-full-reset-extract");
+      await runExtractGame("full_reset");
+    });
+  }
   $("btn-validate").addEventListener("click", async () => {
     const ws = $("inp-workspace").value.trim();
     if (!ws) return showToast("请先指定工作区");
@@ -4633,6 +4701,14 @@ label.chk input { accent-color: var(--accent-primary); }
   function syncFontCardState(mf, wsRoot, patchBreakdown) {
     const card = $("card-rpg-font");
     if (!card) return;
+    const wbBottomGrid = $("wb-bottom-grid");
+    if (mf) {
+      card.style.display = "";
+      if (wbBottomGrid) wbBottomGrid.classList.remove("single-col");
+    } else {
+      card.style.display = "none";
+      if (wbBottomGrid) wbBottomGrid.classList.add("single-col");
+    }
     currentFontAdapterName = (mf && mf.adapter_name) ? String(mf.adapter_name) : "";
     const supported = isCurrentEngineFontSupported();
     const dualFontSupported = isCurrentEngineDualFontSupported();

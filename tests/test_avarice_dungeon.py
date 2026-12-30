@@ -238,6 +238,7 @@ class TestAvariceDungeon(unittest.TestCase):
             css_once = (ws.patch_output_dir / "www" / "fonts" / "gamefont.css").read_text(encoding="utf-8")
             self.assertEqual(css_once.count("/* GameLoc Chinese Font Patch Start */"), 1)
             self.assertIn('local("Microsoft YaHei")', css_once)
+            self.assertIn("unicode-range: U+4E00-9FFF, U+3000-303F, U+FF00-FFEF;", css_once)
             # Re-injecting must remain idempotent
             adapter.inject(ws, translated_docs)
             css_twice = (ws.patch_output_dir / "www" / "fonts" / "gamefont.css").read_text(encoding="utf-8")

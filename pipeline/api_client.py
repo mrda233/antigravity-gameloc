@@ -192,7 +192,7 @@ def _normalize_chat_endpoint(base_url: str) -> str:
         return ""
     if url.endswith("/chat/completions"):
         return url
-    if url.endswith("/v1") or url.endswith("/v1beta") or url.endswith("/openai"):
+    if re.search(r"/v\d+(?:beta)?$", url) or url.endswith("/openai"):
         return f"{url}/chat/completions"
     return f"{url}/v1/chat/completions"
 
@@ -321,7 +321,14 @@ def call_openai_compatible_messages(
                 raise RuntimeError("API 返回空内容。")
             return content
         except urllib.error.HTTPError as exc:
-            last_err = exc
+            err_detail = ""
+            try:
+                raw_err = exc.read().decode("utf-8", errors="replace").strip()
+                if raw_err:
+                    err_detail = f" | {raw_err[:240]}"
+            except Exception:
+                pass
+            last_err = RuntimeError(f"{exc}{err_detail}")
             is_rate_limit = exc.code in (429, 503, 529)
             limit = max_rate_limit_attempts if is_rate_limit else base_attempts
             attempt += 1
@@ -386,7 +393,7 @@ def test_api_connection(cfg: ApiConfig, timeout_sec: float = 15.0) -> Tuple[bool
         api_key=cfg.api_key,
         model=cfg.model,
         timeout_sec=timeout_sec,
-        temperature=0.0,
+        temperature=cfg.temperature,
         reasoning_effort=cfg.reasoning_effort,
         max_retries=0,
         source=cfg.source,

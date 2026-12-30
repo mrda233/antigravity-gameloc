@@ -683,11 +683,168 @@ def rebuild_sob0_with_translations(
     )
 
 
+_HALFWIDTH_KANA_RE = re.compile(r"[\uFF61-\uFF9F]")
+
+_VOICEINF_DEFAULT_NAME_MAP: Dict[str, str] = {
+    "リシアンサス": "莉西安萨斯",
+    "ネリネ": "奈莉奈",
+    "芙蓉 楓": "芙蓉 枫",
+    "時雨 亜沙": "时雨 亚沙",
+    "プリムラ": "普莉姆拉",
+    "麻弓＝タイム": "麻弓＝百里香",
+    "カレハ": "枯叶",
+    "八重 桜": "八重 樱",
+    "デイジー": "黛西",
+    "キキョウ": "桔梗",
+    "ツボミ": "蕾",
+    "紅薔薇 撫子": "红蔷薇 抚子",
+    "瑠璃": "琉璃",
+    "マツリ": "祭",
+    "エリカ": "艾丽卡",
+    "時雨 亜麻": "时雨 亚麻",
+    "セージ": "塞奇",
+    "サイネリア": "瓜叶菊",
+    "緑葉 樹": "绿叶 树",
+    "神王": "神王",
+    "魔王": "魔王",
+    "その他・女": "其他·女",
+    "その他・男": "其他·男",
+    "？？？": "？？？",
+}
+
+
+def _is_likely_already_gbk(raw_bytes: bytes, cp932_text: str) -> bool:
+    """
+    Detect bytes that are already valid GBK (e.g. full-width punctuation 0xA3 0xA1
+    or GBK CJK 0xB0..0xF7) which CP932 would mis-decode into half-width katakana.
+    """
+    if not _HALFWIDTH_KANA_RE.search(cp932_text):
+        return False
+    try:
+        gbk_text = raw_bytes.decode("gbk", errors="strict")
+    except UnicodeDecodeError:
+        return False
+    return not _HALFWIDTH_KANA_RE.search(gbk_text)
+
+
+def patch_voiceinf_dat_gbk(
+    raw_bytes: bytes,
+    custom_map: Optional[Dict[str, str]] = None,
+) -> Tuple[bytes, int]:
+    """
+    Parse Lucifen `voiceinf.dat` binary table and convert character voice list
+    display names from CP932 to GBK (applying built-in + custom name mappings).
+
+    Binary layout (verified against SHUFFLE! Essence+):
+      - uint8 ext_len + bytes[ext_len]          (e.g. 0x04 + b"OGG\\x00")
+      - uint32 total_tag_count
+      - uint32 group_count
+      - For each group:
+          - uint8 name_len + bytes[name_len]    (null-terminated CP932 display name)
+          - uint8 sub_len  + bytes[sub_len]     (optional alias/flag string, 0 or 1+ bytes)
+          - uint32 tag_count
+          - tag_count * (uint8 tag_len + bytes[tag_len])  (ASCII voice prefix tags)
+
+    Idempotent: calling on an already-patched `voiceinf.dat` returns (raw_bytes, 0).
+    """
+    if len(raw_bytes) < 10:
+        return raw_bytes, 0
+
+    mapping: Dict[str, str] = dict(_VOICEINF_DEFAULT_NAME_MAP)
+    if custom_map:
+        for k, v in custom_map.items():
+            if k and v:
+                mapping[str(k)] = str(v)
+    target_gbk_set = {_encode_gbk_safe(v) for v in mapping.values()}
+
+    pos = 0
+    ext_len = raw_bytes[pos]
+    pos += 1
+    if pos + ext_len + 8 > len(raw_bytes):
+        return raw_bytes, 0
+    ext_raw = raw_bytes[pos : pos + ext_len]
+    pos += ext_len
+    total_tags, grp_cnt = struct.unpack_from("<II", raw_bytes, pos)
+    pos += 8
+
+    out = bytearray()
+    out.append(ext_len)
+    out.extend(ext_raw)
+    out.extend(struct.pack("<II", total_tags, grp_cnt))
+
+    patched = 0
+    for _ in range(grp_cnt):
+        if pos >= len(raw_bytes):
+            return raw_bytes, 0
+        nlen = raw_bytes[pos]
+        pos += 1
+        if nlen == 0 or pos + nlen > len(raw_bytes):
+            return raw_bytes, 0
+        name_seg = raw_bytes[pos : pos + nlen]
+        pos += nlen
+
+        if pos >= len(raw_bytes):
+            return raw_bytes, 0
+        slen = raw_bytes[pos]
+        pos += 1
+        if pos + slen + 4 > len(raw_bytes):
+            return raw_bytes, 0
+        sub_seg = raw_bytes[pos : pos + slen]
+        pos += slen
+
+        tcnt = struct.unpack_from("<I", raw_bytes, pos)[0]
+        pos += 4
+        tags_start = pos
+        for _ in range(tcnt):
+            if pos >= len(raw_bytes):
+                return raw_bytes, 0
+            tlen = raw_bytes[pos]
+            pos += 1
+            if pos + tlen > len(raw_bytes):
+                return raw_bytes, 0
+            pos += tlen
+        tags_raw = raw_bytes[tags_start:pos]
+
+        # Convert null-terminated display name safely
+        new_name_seg = name_seg
+        if name_seg.endswith(b"\x00"):
+            name_raw = name_seg[:-1]
+            if name_raw and not all(b < 0x80 for b in name_raw) and name_raw not in target_gbk_set:
+                try:
+                    cp_text = name_raw.decode("cp932", errors="strict")
+                except UnicodeDecodeError:
+                    cp_text = ""
+                if cp_text and not _is_likely_already_gbk(name_raw, cp_text):
+                    dst_text = mapping.get(cp_text, cp_text)
+                    gbk_bytes = _encode_gbk_safe(dst_text)
+                    if gbk_bytes != name_raw and len(gbk_bytes) + 1 <= 255:
+                        new_name_seg = gbk_bytes + b"\x00"
+                        patched += 1
+
+        out.append(len(new_name_seg))
+        out.extend(new_name_seg)
+        out.append(slen)
+        out.extend(sub_seg)
+        out.extend(struct.pack("<I", tcnt))
+        out.extend(tags_raw)
+
+    # Preserve any trailing bytes verbatim if present
+    if pos < len(raw_bytes):
+        out.extend(raw_bytes[pos:])
+
+    if patched == 0:
+        return raw_bytes, 0
+    return bytes(out), patched
+
+
 def patch_ll_app_inf_gbk(inf_bytes: bytes) -> Tuple[bytes, int]:
     """
     Convert Shift-JIS length-prefixed title strings inside Lucifen ll_app.inf
     to equal-length GBK bytes so full-width punctuation (e.g. ！/＋) renders
     cleanly in the Win32 window title bar under GBK.
+
+    Idempotent: already-GBK strings (e.g. containing 0xA3 0xA1 / 0xA3 0xAB) are
+    detected and left untouched, returning (inf_bytes, 0) on repeated calls.
     """
     if len(inf_bytes) < 6:
         return inf_bytes, 0
@@ -704,15 +861,23 @@ def patch_ll_app_inf_gbk(inf_bytes: bytes) -> Tuple[bytes, int]:
         raw_seg = bytes(buf[pos + 1 : end])
         if raw_seg.endswith(b"\x00"):
             text_bytes = raw_seg[:-1]
-            try:
-                text = text_bytes.decode("cp932", errors="strict")
-                gbk_bytes = _encode_gbk_safe(text)
-                if len(gbk_bytes) == len(text_bytes) and gbk_bytes != text_bytes:
-                    buf[pos + 1 : end - 1] = gbk_bytes
-                    patched += 1
-            except UnicodeDecodeError:
-                pass
+            if text_bytes and not all(b < 0x80 for b in text_bytes):
+                try:
+                    text = text_bytes.decode("cp932", errors="strict")
+                except UnicodeDecodeError:
+                    text = ""
+                if text and not _is_likely_already_gbk(text_bytes, text):
+                    gbk_bytes = _encode_gbk_safe(text)
+                    if (
+                        len(gbk_bytes) == len(text_bytes)
+                        and gbk_bytes != text_bytes
+                        and gbk_bytes.count(b"?") <= text.count("?")
+                    ):
+                        buf[pos + 1 : end - 1] = gbk_bytes
+                        patched += 1
         pos = end
+    if patched == 0:
+        return inf_bytes, 0
     return bytes(buf), patched
 
 
@@ -746,6 +911,67 @@ _LUCIFEN_FONT_REPLACEMENTS: List[Tuple[bytes, bytes]] = [
     ("ＭＳ Ｐ明朝".encode("cp932") + b"\x00", "宋体".encode("gbk") + b"\x00"),
 ]
 
+# Contiguous 7-entry weekday table in .rdata ("日\0月\0火\0水\0木\0金\0土\0", 21 bytes)
+_LUCIFEN_WEEKDAY_TABLE_SJIS = b"".join(
+    ch.encode("cp932") + b"\x00" for ch in ("日", "月", "火", "水", "木", "金", "土")
+)
+_LUCIFEN_WEEKDAY_TABLE_GBK = b"".join(
+    ch.encode("gbk") + b"\x00" for ch in ("日", "一", "二", "三", "四", "五", "六")
+)
+
+# In-place Shift-JIS -> GBK UI string replacements in Lucifen executables.
+# Hard invariant: len(gbk_bytes) <= len(sjis_bytes) for every entry; padded with \x00.
+_LUCIFEN_UI_TEXT_PAIRS: List[Tuple[str, str]] = [
+    # Save / Load date & timestamp
+    ("%s【記録日時 %s】", "%s【记录时间 %s】"),
+    ("%d月%d日(%s):", "%d月%d日(%s):"),
+    ("%s月%s日(%s)", "%s月%s日(%s)"),
+    ("？？？", "？？？"),
+    # Standalone fullwidth brackets / quotes (used in save/load confirm dialogs)
+    ("『", "『"),
+    ("』", "』"),
+    ("【", "【"),
+    ("】", "】"),
+    # Config preview title string (SHUFFLE!)
+    ("ＳＨＵＦＦＬＥ！", "ＳＨＵＦＦＬＥ！"),
+    # Exit confirmation dialog
+    ("『%s』\nを終了しますか？", "『%s』\n确定要退出吗？"),
+    # Detailed system settings & mouse/button dropdowns
+    ("入力・その他設定", "输入与其他设置"),
+    ("デフォルト設定に戻す", "恢复默认设置"),
+    ("ボタン%d", "按键%d"),
+    ("ロード", "读取"),
+    ("セーブ", "保存"),
+    ("次の選択肢までスキップ", "跳至下一选项"),
+    ("オートプレイ", "自动播放"),
+    ("ウィンドウを消去", "隐藏对话框"),
+    ("システムメニュー", "系统菜单"),
+    ("割り当て無し", "未分配"),
+    ("-画面設定- %s", "-画面设置- %s"),
+    ("ログを保存", "保存日志"),
+    ("エラー", "错误"),
+    ("使用する", "使用"),
+    ("使用しない", "不使用"),
+    ("有効", "启用"),
+    ("無効", "禁用"),
+    ("不明", "未知"),
+    ("ウィンドウモード", "窗口模式"),
+    ("「Navel」のWebページを表示します。\nよろしいですか？", "即将打开「Navel」官网页面。\n确定吗？"),
+    (
+        "現在の状態で画面モード変更は行えません。\r\n行える状態になってから再度、実行して下さい。",
+        "当前状态无法切换画面模式。\r\n请稍后再试。",
+    ),
+    ("クリップボードにシステム情報をコピーしました。", "已将系统信息复制到剪贴板。"),
+    ("システム情報をファイルに保存しました。", "系统信息已保存到文件。"),
+]
+
+_LUCIFEN_UI_REPLACEMENTS: List[Tuple[bytes, bytes]] = [
+    (_LUCIFEN_WEEKDAY_TABLE_SJIS, _LUCIFEN_WEEKDAY_TABLE_GBK),
+] + [
+    (src.encode("cp932") + b"\x00", dst.encode("gbk") + b"\x00")
+    for src, dst in _LUCIFEN_UI_TEXT_PAIRS
+]
+
 
 def patch_lucifen_exe_gbk(exe_bytes: bytes) -> Tuple[bytes, Dict[str, int]]:
     """
@@ -753,6 +979,8 @@ def patch_lucifen_exe_gbk(exe_bytes: bytes) -> Tuple[bytes, Dict[str, int]]:
       - CreateFontA & LOGFONTA lfCharSet: SHIFTJIS_CHARSET (0x80) -> GB2312_CHARSET (0x86)
       - Shift-JIS lead-byte range checks (0x81..0x9F || 0xE0..0xFC) -> GBK (0x81..0xFE)
       - Hardcoded Japanese font faces -> Chinese font faces (黑体 / 宋体)
+      - Hardcoded Shift-JIS UI strings (save/load dates, weekdays, exit prompt, settings)
+        -> equal-or-shorter GBK Chinese strings (zero-padded in-place, idempotent)
     """
     buf = bytearray(exe_bytes)
     stats = {
@@ -760,6 +988,7 @@ def patch_lucifen_exe_gbk(exe_bytes: bytes) -> Tuple[bytes, Dict[str, int]]:
         "logfont_patched": 0,
         "sjis_checks_patched": 0,
         "fonts_patched": 0,
+        "ui_strings_patched": 0,
     }
 
     # Restrict code patches to .text section when PE header is valid
@@ -813,6 +1042,22 @@ def patch_lucifen_exe_gbk(exe_bytes: bytes) -> Tuple[bytes, Dict[str, int]]:
                 break
             buf[idx : idx + len(sjis_b)] = repl
             stats["fonts_patched"] += 1
+            pos = idx + len(sjis_b)
+
+    # 5. Hardcoded Shift-JIS UI strings -> equal-or-shorter GBK Chinese strings
+    #    Search only outside .text when PE header is valid to avoid touching machine code.
+    data_start = code_end if code_end < len(buf) else 0
+    for sjis_b, gbk_b in _LUCIFEN_UI_REPLACEMENTS:
+        if len(gbk_b) > len(sjis_b) or sjis_b == gbk_b:
+            continue
+        repl = gbk_b.ljust(len(sjis_b), b"\x00")
+        pos = data_start
+        while True:
+            idx = buf.find(sjis_b, pos)
+            if idx < 0:
+                break
+            buf[idx : idx + len(sjis_b)] = repl
+            stats["ui_strings_patched"] += 1
             pos = idx + len(sjis_b)
 
     return bytes(buf), stats
@@ -1183,6 +1428,70 @@ class LucifenLpkAdapter(GameAdapter):
                 modified_sobs["ll_app.inf"] = patched_inf
         except KeyError:
             pass
+
+        # Patch voiceinf.dat character voice list (CP932 -> GBK) if present
+        try:
+            orig_voiceinf = orig_arc.read_by_name("voiceinf.dat")
+            translated_speakers = {k: v for k, v in speaker_map.items() if v and v != k}
+            patched_voiceinf, vi_patched = patch_voiceinf_dat_gbk(
+                orig_voiceinf,
+                custom_map=translated_speakers or None,
+            )
+            if vi_patched > 0:
+                modified_sobs["voiceinf.dat"] = patched_voiceinf
+        except KeyError:
+            pass
+
+        # Patch hardcoded CP932 UI strings in system SOB scripts (equal-length GBK, idempotent)
+        _fw_map = str.maketrans("0123456789", "０１２３４５６７８９")
+        _saveload_pairs: List[Tuple[str, str]] = [
+            ("%s月%s日(%s)", "%s月%s日(%s)"),
+        ]
+        # Full-width day/month numbers 31..1 (longer strings first so 10..31 match cleanly)
+        for _n in range(31, 0, -1):
+            _fw = str(_n).translate(_fw_map)
+            _saveload_pairs.append((_fw, _fw))
+        # Weekdays (土/金/木/水/火/月/日)
+        for _wd in ("土", "金", "木", "水", "火", "月", "日"):
+            _saveload_pairs.append((_wd, _wd))
+
+        _sob_ui_patches: Dict[str, List[Tuple[str, str]]] = {
+            "saveload.sob": _saveload_pairs,
+            "config2.sob": [
+                ("ＳＨＵＦＦＬＥ！", "ＳＨＵＦＦＬＥ！"),
+            ],
+        }
+        for _sob_key, _pairs in _sob_ui_patches.items():
+            try:
+                _src_sob = modified_sobs.get(_sob_key)
+                if _src_sob is None:
+                    _src_sob = orig_arc.read_by_name(_sob_key)
+                _buf = bytearray(_src_sob)
+                _hit_cnt = 0
+                for _src_txt, _dst_txt in _pairs:
+                    _sj = _src_txt.encode("cp932") + b"\x00"
+                    _gb = _dst_txt.encode("gbk") + b"\x00"
+                    if _sj == _gb or len(_gb) > len(_sj):
+                        continue
+                    _padded = _gb + b"\x00" * (len(_sj) - len(_gb))
+                    _require_leading_nul = len(_sj) <= 3
+                    _pos = 0
+                    while True:
+                        _idx = _buf.find(_sj, _pos)
+                        if _idx == -1:
+                            break
+                        if _require_leading_nul and _idx > 0 and _buf[_idx - 1] != 0:
+                            _pos = _idx + 1
+                            continue
+                        _buf[_idx : _idx + len(_sj)] = _padded
+                        _hit_cnt += 1
+                        _pos = _idx + len(_sj)
+                if _hit_cnt > 0:
+                    _patched_sob = bytes(_buf)
+                    parse_sob0(_patched_sob)
+                    modified_sobs[_sob_key] = _patched_sob
+            except KeyError:
+                pass
 
         out_dir = workspace.patch_output_dir
         out_dir.mkdir(parents=True, exist_ok=True)

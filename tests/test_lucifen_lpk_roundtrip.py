@@ -19,6 +19,7 @@ from adapters.adv.lucifen_lpk import (
     parse_sob0,
     patch_ll_app_inf_gbk,
     patch_lucifen_exe_gbk,
+    patch_voiceinf_dat_gbk,
     rebuild_sob0_with_translations,
     repack_lpk_archive,
     serialize_sob0,
@@ -298,6 +299,128 @@ class TestLucifenLpkRoundtrip(unittest.TestCase):
             self.assertEqual(len(outputs), 1)
             out_arc = parse_lpk_archive(outputs[0].read_bytes(), base_name="SCRIPT")
             self.assertIn("测试角色名".encode("gbk"), out_arc.read_by_name("s00_00.sob"))
+
+    def test_ll_app_inf_gbk_is_idempotent(self) -> None:
+        orig_inf = (
+            b"\x01\x00\x00"
+            + b"\x13SHUFFLE\x81IEssence\x81{\x00"
+            + b"\x13SHUFFLE\x81IEssence\x81{\x00"
+            + b"\x19Copyright (C) 2009 Navel\x00\x00"
+        )
+        patched_once, cnt1 = patch_ll_app_inf_gbk(orig_inf)
+        self.assertEqual(cnt1, 2)
+        self.assertEqual(len(patched_once), len(orig_inf))
+        self.assertIn("SHUFFLE！Essence＋".encode("gbk") + b"\x00", patched_once)
+
+        # Second call on already-GBK bytes must be a strict no-op (no ?? corruption)
+        patched_twice, cnt2 = patch_ll_app_inf_gbk(patched_once)
+        self.assertEqual(cnt2, 0)
+        self.assertEqual(patched_twice, patched_once)
+        self.assertNotIn(b"??", patched_twice)
+
+    def test_voiceinf_dat_gbk_roundtrip_and_idempotency(self) -> None:
+        def _build_voiceinf(groups):
+            out = bytearray()
+            ext = b"OGG\x00"
+            out.append(len(ext))
+            out.extend(ext)
+            total_tags = sum(len(g[2]) for g in groups)
+            out.extend(struct.pack("<II", total_tags, len(groups)))
+            for name_jp, sub_raw, tags in groups:
+                nb = name_jp.encode("cp932") + b"\x00"
+                out.append(len(nb))
+                out.extend(nb)
+                out.append(len(sub_raw))
+                out.extend(sub_raw)
+                out.extend(struct.pack("<I", len(tags)))
+                for t in tags:
+                    tb = t.encode("ascii") + b"\x00"
+                    out.append(len(tb))
+                    out.extend(tb)
+            return bytes(out)
+
+        def _parse_voiceinf_names(raw: bytes):
+            pos = 0
+            elen = raw[pos]; pos += 1 + elen
+            total_tags, gcnt = struct.unpack_from("<II", raw, pos); pos += 8
+            res = []
+            for _ in range(gcnt):
+                nlen = raw[pos]; pos += 1
+                name = raw[pos : pos + nlen - 1].decode("gbk")
+                pos += nlen
+                slen = raw[pos]; pos += 1
+                sub = raw[pos : pos + slen]; pos += slen
+                tcnt = struct.unpack_from("<I", raw, pos)[0]; pos += 4
+                tags = []
+                for _ in range(tcnt):
+                    tlen = raw[pos]; pos += 1
+                    tags.append(raw[pos : pos + tlen - 1].decode("ascii"))
+                    pos += tlen
+                res.append((name, sub, tags))
+            self.assertEqual(pos, len(raw))
+            return total_tags, res
+
+        raw = _build_voiceinf([
+            ("リシアンサス", b"", ["LIS"]),
+            ("八重 桜", b"\x00", ["SAK"]),
+            ("その他・女", b"", ["MOM", "MOB"]),
+            ("未登録キャラ", b"", ["EXT"]),
+        ])
+        patched, cnt = patch_voiceinf_dat_gbk(raw, custom_map={"リシアンサス": "莉希安萨斯"})
+        self.assertEqual(cnt, 4)
+        total_tags, parsed = _parse_voiceinf_names(patched)
+        self.assertEqual(total_tags, 5)
+        self.assertEqual(parsed[0], ("莉希安萨斯", b"", ["LIS"]))
+        self.assertEqual(parsed[1], ("八重 樱", b"\x00", ["SAK"]))
+        self.assertEqual(parsed[2], ("其他·女", b"", ["MOM", "MOB"]))
+        self.assertEqual(parsed[3][1:], (b"", ["EXT"]))
+
+        # Idempotency check
+        patched2, cnt2 = patch_voiceinf_dat_gbk(patched, custom_map={"リシアンサス": "莉希安萨斯"})
+        self.assertEqual(cnt2, 0)
+        self.assertEqual(patched2, patched)
+
+    def test_exe_ui_string_replacements_length_safe_and_idempotent(self) -> None:
+        sentinel = b"\xDE\xAD\xBE\xEF"
+        weekday_sjis = b"".join(ch.encode("cp932") + b"\x00" for ch in ("日", "月", "火", "水", "木", "金", "土"))
+        samples = [
+            weekday_sjis,
+            "%s【記録日時 %s】".encode("cp932") + b"\x00",
+            "%d月%d日(%s):".encode("cp932") + b"\x00",
+            "%s月%s日(%s)".encode("cp932") + b"\x00",
+            "『".encode("cp932") + b"\x00",
+            "』".encode("cp932") + b"\x00",
+            "ＳＨＵＦＦＬＥ！".encode("cp932") + b"\x00",
+            "『%s』\nを終了しますか？".encode("cp932") + b"\x00",
+            "入力・その他設定".encode("cp932") + b"\x00",
+            "デフォルト設定に戻す".encode("cp932") + b"\x00",
+            "次の選択肢までスキップ".encode("cp932") + b"\x00",
+            "割り当て無し".encode("cp932") + b"\x00",
+        ]
+        fake_exe = sentinel.join(samples) + sentinel
+        patched, stats = patch_lucifen_exe_gbk(fake_exe)
+        self.assertEqual(len(patched), len(fake_exe))
+        self.assertEqual(stats["ui_strings_patched"], len(samples))
+        self.assertEqual(patched.count(sentinel), len(samples))
+
+        # Verify GBK strings present
+        self.assertIn("日\x00一\x00二\x00三\x00四\x00五\x00六\x00".encode("gbk"), patched)
+        self.assertIn("%s【记录时间 %s】".encode("gbk") + b"\x00", patched)
+        self.assertIn("%d月%d日(%s):".encode("gbk") + b"\x00", patched)
+        self.assertIn("%s月%s日(%s)".encode("gbk") + b"\x00", patched)
+        self.assertIn(sentinel + "『".encode("gbk") + b"\x00", patched)
+        self.assertIn(sentinel + "』".encode("gbk") + b"\x00", patched)
+        self.assertIn("ＳＨＵＦＦＬＥ！".encode("gbk") + b"\x00", patched)
+        self.assertIn("『%s』\n确定要退出吗？".encode("gbk") + b"\x00", patched)
+        self.assertIn("输入与其他设置".encode("gbk") + b"\x00", patched)
+        self.assertIn("恢复默认设置".encode("gbk") + b"\x00", patched)
+        self.assertIn("跳至下一选项".encode("gbk") + b"\x00", patched)
+        self.assertIn("未分配".encode("gbk") + b"\x00", patched)
+
+        # Idempotent on second call
+        patched2, stats2 = patch_lucifen_exe_gbk(patched)
+        self.assertEqual(patched2, patched)
+        self.assertEqual(stats2["ui_strings_patched"], 0)
 
 
 if __name__ == "__main__":
