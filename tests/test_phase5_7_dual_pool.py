@@ -1496,6 +1496,69 @@ class TestPhase57DualPoolAndWaves(unittest.TestCase):
         self.assertEqual(bd["program"], ["tukikage.exe", "tuki_fun.exe"])
         self.assertEqual(bd["font"], ["Data/Scripts.rvdata2", "fonts/gamefont.css", "fonts/NotoSansSC.otf"])
 
+    def test_20_small_pool_doc_filter(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            docs = [
+                DocumentIR(
+                    doc_id="script_Map001",
+                    doc_kind="script",
+                    rel_txt_path="scripts/Map001.txt",
+                    source_file="Data/Map001.rvdata2",
+                    encoding="utf-8",
+                    token_profile="rpgmaker",
+                    units=[TextUnit(uid="0001", source="テスト1")],
+                ),
+                DocumentIR(
+                    doc_id="script_Map002",
+                    doc_kind="script",
+                    rel_txt_path="scripts/Map002.txt",
+                    source_file="Data/Map002.rvdata2",
+                    encoding="utf-8",
+                    token_profile="rpgmaker",
+                    units=[TextUnit(uid="0001", source="テスト2")],
+                ),
+            ]
+            ws = _init_minimal_workspace(root / "ws", docs)
+            cp = FlywheelCheckpoint.load(ws)
+            for did, st in (("script_Map001", "done"), ("script_Map002", "abnormal")):
+                cp.data.setdefault("chunks", {})[make_chunk_key(did, 1)] = {
+                    "doc_id": did,
+                    "doc_kind": "script",
+                    "pool": "small",
+                    "chunk_index": 1,
+                    "chunk_total": 1,
+                    "unit_count": 1,
+                    "char_count": 50,
+                    "status": st,
+                }
+            cp.save()
+
+            srv = GameLocMcpServer(plugin_root=PLUGIN_ROOT, data_dir=root / "data")
+            # Default: small_show_all=True returns both docs
+            r_all = srv.tool_app_flywheel_matrix({"action": "get_matrix", "workspace": str(ws.root)})
+            sc_all = r_all["structuredContent"]["script_matrix"]
+            self.assertEqual(sc_all["small_all_counts"]["total"], 2)
+            self.assertEqual(sc_all["small_counts"]["total"], 2)
+            self.assertEqual(len(sc_all["small_chunks"]), 2)
+            self.assertEqual({d["doc_id"] for d in sc_all["small_docs"]}, {"script_Map001", "script_Map002"})
+            # Abnormal doc sorted first
+            self.assertEqual(sc_all["small_docs"][0]["doc_id"], "script_Map002")
+
+            # Single-file mode: small_show_all=False + small_doc_id filters counts & chunks
+            r_one = srv.tool_app_flywheel_matrix({
+                "action": "get_matrix",
+                "workspace": str(ws.root),
+                "small_show_all": False,
+                "small_doc_id": "script_Map001",
+            })
+            sc_one = r_one["structuredContent"]["script_matrix"]
+            self.assertEqual(sc_one["small_selected_doc_id"], "script_Map001")
+            self.assertEqual(sc_one["small_all_counts"]["total"], 2)
+            self.assertEqual(sc_one["small_counts"]["total"], 1)
+            self.assertEqual(len(sc_one["small_chunks"]), 1)
+            self.assertEqual(sc_one["small_chunks"][0]["doc_id"], "script_Map001")
+
 
 if __name__ == "__main__":
     unittest.main()

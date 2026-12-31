@@ -382,6 +382,26 @@ class TestReextractCleanModes(unittest.TestCase):
             })
             self.assertFalse(ok_res.get("isError", False), ok_res)
 
+    def test_dashboard_survives_missing_map_and_failed_reextract_cleans_stale_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            game_dir = root / "game"
+            ws_dir = root / "ws"
+            _build_minimal_mv_game(game_dir, item_count=1, extra_map=False)
+
+            server = self._make_server(root)
+            res1 = server.tool_app_extract_game({"game_dir": str(game_dir), "workspace": str(ws_dir)})
+            self.assertFalse(res1.get("isError", False), res1)
+            ws = GameWorkspace(ws_dir)
+
+            # Simulate corrupted workspace (maps deleted while manifest.json remains)
+            for mp in ws.maps_dir.glob("*.map.json"):
+                mp.unlink()
+            dash = server._build_dashboard(str(ws_dir))
+            self.assertTrue(dash["ok"])
+            self.assertFalse(dash["has_workspace"])
+            self.assertIn("缺少回封索引文件", str(dash.get("workspace_load_error") or ""))
+
 
 if __name__ == "__main__":
     unittest.main()

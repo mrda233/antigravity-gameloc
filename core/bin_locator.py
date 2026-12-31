@@ -42,6 +42,18 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         purpose="通用 Galgame 封包解包辅助",
         url="https://github.com/crskycode/GARbro/releases",
     ),
+    "KrkrExtract": ToolSpec(
+        tool_id="KrkrExtract",
+        family="adv",
+        candidates=[
+            "KrkrExtract/KrkrExtract.exe",
+            "KrkrExtract/KrkrExtract.Lite.exe",
+            "KrkrExtract.exe",
+            "KrkrExtract.Lite.exe",
+        ],
+        purpose="加密 Kirikiri2 / KrKrZ 游戏前置动态解包（拖入 data.xp3 解包至 KrkrExtract_Output）",
+        url="https://github.com/xmoezzz/KrkrExtract/releases",
+    ),
     "WolfTL": ToolSpec(
         tool_id="WolfTL",
         family="rpg",

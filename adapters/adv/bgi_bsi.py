@@ -97,6 +97,12 @@ class BgiEvent:
     choices_jp: Optional[List[str]] = None
     jump_script: str = ""
     jump_label: str = ""
+    # Bytecode operand offsets (for native BGI tail-append pointer rewrite)
+    text_operand_offset: Optional[int] = None
+    speaker_operand_offset: Optional[int] = None
+    raw_speaker_jp: Optional[str] = None
+    choice_operand_offsets: Optional[List[int]] = None
+    raw_choices_jp: Optional[List[str]] = None
 
 
 @dataclass
@@ -133,7 +139,9 @@ def _read_u32(data: bytes, offset: int) -> int:
     return struct.unpack_from("<I", data, offset)[0]
 
 
-def _read_cp932_cstring(data: bytes, abs_offset: int, str_start: int) -> Optional[str]:
+def _read_cp932_cstring(
+    data: bytes, abs_offset: int, str_start: int, encoding: str = "cp932"
+) -> Optional[str]:
     if abs_offset < str_start or abs_offset >= len(data):
         return None
     end = data.find(b"\x00", abs_offset)
@@ -141,9 +149,9 @@ def _read_cp932_cstring(data: bytes, abs_offset: int, str_start: int) -> Optiona
         end = len(data)
     raw = data[abs_offset:end]
     try:
-        return raw.decode("cp932")
+        return raw.decode(encoding)
     except UnicodeDecodeError:
-        return raw.decode("cp932", errors="replace")
+        return raw.decode(encoding, errors="replace")
 
 
 def is_bgi_script(path: Path) -> bool:
@@ -224,7 +232,9 @@ def is_valid_bsi_file(path: Path) -> bool:
         return False
 
 
-def _detect_string_table_start(data: bytes, code_start: int) -> int:
+def _detect_string_table_start(
+    data: bytes, code_start: int, encoding: str = "cp932"
+) -> int:
     total_len = len(data)
     min_str_abs = total_len
     off = code_start
@@ -236,7 +246,7 @@ def _detect_string_table_start(data: bytes, code_start: int) -> int:
                 end = data.find(b"\x00", abs_off)
                 if end != -1 and end > abs_off:
                     try:
-                        data[abs_off:end].decode("cp932")
+                        data[abs_off:end].decode(encoding)
                         min_str_abs = abs_off
                     except UnicodeDecodeError:
                         pass
@@ -245,7 +255,7 @@ def _detect_string_table_start(data: bytes, code_start: int) -> int:
 
 
 def _collect_label_table(
-    data: bytes, code_start: int, str_start: int
+    data: bytes, code_start: int, str_start: int, encoding: str = "cp932"
 ) -> Tuple[Dict[int, List[str]], int]:
     labels_by_offset: Dict[int, List[str]] = {}
     table_start = str_start
@@ -257,7 +267,7 @@ def _collect_label_table(
         if _read_u32(data, off + 4) != OP_PUSH_INT:
             continue
         label_abs = code_start + _read_u32(data, off - 4)
-        label = _read_cp932_cstring(data, label_abs, str_start)
+        label = _read_cp932_cstring(data, label_abs, str_start, encoding=encoding)
         if not label:
             continue
         target_abs = code_start + _read_u32(data, off + 8)
@@ -269,43 +279,64 @@ def _collect_label_table(
     return labels_by_offset, table_start
 
 
-def _extract_select_choices(
-    data: bytes, code_start: int, str_start: int, select_op_off: int
-) -> List[str]:
-    choices: List[str] = []
+def _extract_select_choices_with_offsets(
+    data: bytes, code_start: int, str_start: int, select_op_off: int, encoding: str = "cp932"
+) -> List[Tuple[int, str]]:
+    """Return ordered list of ``(push_str_operand_offset, raw_choice_text)`` for a ``_SelectEx`` call."""
+    choices: List[Tuple[int, str]] = []
     k = 0
     while True:
         op_off = select_op_off - (6 + 11 * k) * 4
-        if op_off < code_start:
+        if op_off < code_start or op_off + 8 > len(data):
             break
         if _read_u32(data, op_off) != OP_PUSH_STR:
             break
         str_abs = code_start + _read_u32(data, op_off + 4)
-        text = _read_cp932_cstring(data, str_abs, str_start)
+        text = _read_cp932_cstring(data, str_abs, str_start, encoding=encoding)
         if not text:
             break
-        choices.append(clean_ruby_tags(text))
+        choices.append((op_off + 4, text))
         k += 1
     choices.reverse()
     return choices
 
 
-def parse_bgi_events(data: bytes) -> List[BgiEvent]:
+def _extract_select_choices(
+    data: bytes, code_start: int, str_start: int, select_op_off: int, encoding: str = "cp932"
+) -> List[str]:
+    return [
+        clean_ruby_tags(text)
+        for _, text in _extract_select_choices_with_offsets(
+            data, code_start, str_start, select_op_off, encoding=encoding
+        )
+    ]
+
+
+def get_bgi_code_start(data: bytes) -> int:
+    """Return bytecode start offset (28 + header_extra) for a BurikoCompiledScriptVer1.00 buffer."""
+    if not data.startswith(BGI_MAGIC) or len(data) < 32:
+        raise ValueError("不是有效的 BurikoCompiledScriptVer1.00 脚本")
+    return 28 + _read_u32(data, 28)
+
+
+def parse_bgi_events(data: bytes, encoding: str = "cp932") -> List[BgiEvent]:
     """Parse BGI compiled script bytecode into an ordered event stream."""
     if not data.startswith(BGI_MAGIC) or len(data) < 32:
         raise ValueError("不是有效的 BurikoCompiledScriptVer1.00 脚本")
 
-    hdr_extra = _read_u32(data, 28)
-    cs = 28 + hdr_extra
-    ss = _detect_string_table_start(data, cs)
-    labels_by_offset, code_end = _collect_label_table(data, cs, ss)
+    cs = get_bgi_code_start(data)
+    if cs >= len(data):
+        return []
+    ss = _detect_string_table_start(data, cs, encoding=encoding)
+    labels_by_offset, code_end = _collect_label_table(data, cs, ss, encoding=encoding)
     sorted_label_offsets = sorted(labels_by_offset.keys())
     next_lbl_idx = 0
 
     events: List[BgiEvent] = []
     last_ed = False
+    scan_end = min(code_end, len(data) - 3)
 
-    for off in range(cs, code_end, 4):
+    for off in range(cs, scan_end, 4):
         while (
             next_lbl_idx < len(sorted_label_offsets)
             and sorted_label_offsets[next_lbl_idx] <= off
@@ -323,14 +354,17 @@ def parse_bgi_events(data: bytes) -> List[BgiEvent]:
             p1 = _read_u32(data, off - 4)
             if p2 != OP_PUSH_STR:
                 continue
-            raw_jp = _read_cp932_cstring(data, cs + p1, ss)
+            raw_jp = _read_cp932_cstring(data, cs + p1, ss, encoding=encoding)
             if raw_jp is None:
                 continue
             p4 = _read_u32(data, off - 16)
             p3 = _read_u32(data, off - 12)
             spk_jp: Optional[str] = None
+            spk_op_off: Optional[int] = None
             if p4 == OP_PUSH_STR:
-                spk_jp = _read_cp932_cstring(data, cs + p3, ss)
+                spk_jp = _read_cp932_cstring(data, cs + p3, ss, encoding=encoding)
+                if spk_jp is not None:
+                    spk_op_off = off - 12
             elif not (p4 == 0 and p3 == 0):
                 continue
 
@@ -339,6 +373,9 @@ def parse_bgi_events(data: bytes) -> List[BgiEvent]:
                     kind="line",
                     speaker_jp=clean_ruby_tags(spk_jp).strip() if spk_jp else None,
                     text_jp=raw_jp,
+                    text_operand_offset=off - 4,
+                    speaker_operand_offset=spk_op_off,
+                    raw_speaker_jp=spk_jp,
                 )
             )
             last_ed = False
@@ -350,8 +387,8 @@ def parse_bgi_events(data: bytes) -> List[BgiEvent]:
             p2 = _read_u32(data, off - 8)
             p1 = _read_u32(data, off - 4)
             if p4 == OP_PUSH_STR and p2 == OP_PUSH_STR:
-                tgt_scr = _read_cp932_cstring(data, cs + p3, ss) or ""
-                tgt_lbl = _read_cp932_cstring(data, cs + p1, ss) or ""
+                tgt_scr = _read_cp932_cstring(data, cs + p3, ss, encoding=encoding) or ""
+                tgt_lbl = _read_cp932_cstring(data, cs + p1, ss, encoding=encoding) or ""
                 if JUMP_TAG_RE.match(tgt_lbl):
                     events.append(
                         BgiEvent(kind="jump", jump_script=tgt_scr, jump_label=tgt_lbl)
@@ -359,14 +396,23 @@ def parse_bgi_events(data: bytes) -> List[BgiEvent]:
                     last_ed = False
             continue
 
-        if op == OP_PUSH_STR and off + 8 < code_end:
-            s_val = _read_cp932_cstring(data, cs + _read_u32(data, off + 4), ss)
+        if op == OP_PUSH_STR and off + 12 <= len(data) and off + 8 < code_end:
+            s_val = _read_cp932_cstring(data, cs + _read_u32(data, off + 4), ss, encoding=encoding)
             if not s_val:
                 continue
             if s_val == "_SelectEx" and _read_u32(data, off + 8) == OP_CALL_FUNC:
-                choices = _extract_select_choices(data, cs, ss, off)
-                if choices:
-                    events.append(BgiEvent(kind="choice", choices_jp=choices))
+                choice_pairs = _extract_select_choices_with_offsets(
+                    data, cs, ss, off, encoding=encoding
+                )
+                if choice_pairs:
+                    events.append(
+                        BgiEvent(
+                            kind="choice",
+                            choices_jp=[clean_ruby_tags(t) for _, t in choice_pairs],
+                            choice_operand_offsets=[op_off for op_off, _ in choice_pairs],
+                            raw_choices_jp=[t for _, t in choice_pairs],
+                        )
+                    )
                     last_ed = False
                 continue
             if ED_MOVIE_RE.match(s_val) and not last_ed:
@@ -472,7 +518,10 @@ def _load_bgi_script_bytes(
         if raw is None:
             return None
         if is_dsc(raw):
-            raw = decompress_dsc(raw)
+            try:
+                raw = decompress_dsc(raw)
+            except (ValueError, IndexError, struct.error):
+                return None
         if raw.startswith(BGI_MAGIC):
             return raw
 

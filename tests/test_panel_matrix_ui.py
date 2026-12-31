@@ -15,7 +15,7 @@ class PanelMatrixUITests(unittest.TestCase):
 
     def test_proofread_legend_always_visible(self):
         # .mx-pr-legend should be visible by default rather than display: none
-        m = re.search(r"\.mx-pr-legend\s*\{([^}]*)\}", self.html)
+        m = re.search(r"(?m)^\.mx-pr-legend\s*\{([^}]*)\}", self.html)
         self.assertIsNotNone(m)
         self.assertIn("display: inline-flex", m.group(1))
         self.assertNotIn("display: none", m.group(1))
@@ -33,13 +33,22 @@ class PanelMatrixUITests(unittest.TestCase):
         for suffix in ("pr-checking", "pr-flagged", "pr-reviewing", "pr-passed", "pr-fixed"):
             self.assertIn(suffix, body)
 
-    def test_large_split_toggle_defaults_on_and_controls_split(self):
-        self.assertIn('id="mx-split-toggle-wrap"', self.html)
-        self.assertIn('id="mx-split-toggle" checked', self.html)
-        self.assertIn('localStorage.getItem("gameloc_mx_split_enabled")', self.html)
-        self.assertIn("return saved === null ? true : saved !== \"0\"", self.html)
-        self.assertIn("const useSplit = !!(sp.enabled && mxSplitEnabled);", self.html)
-        self.assertIn("if (useSplit) {", self.html)
+    def test_large_view_mode_seg_defaults_all_and_controls_modes(self):
+        self.assertIn('id="mx-view-mode-seg"', self.html)
+        self.assertIn('class="seg-btn active" data-mode="all">全部</button>', self.html)
+        self.assertIn('class="seg-btn" data-mode="split">分栏</button>', self.html)
+        self.assertIn('class="seg-btn" data-mode="single">单文件</button>', self.html)
+        self.assertIn('id="mx-single-doc-bar"', self.html)
+        self.assertIn('id="btn-mx-doc-prev"', self.html)
+        self.assertIn('id="btn-mx-doc-next"', self.html)
+        self.assertIn('id="mx-doc-pos"', self.html)
+        self.assertIn('localStorage.getItem("gameloc_mx_view_mode")', self.html)
+        self.assertIn('return MX_VIEW_MODES.includes(saved) ? saved : "all";', self.html)
+        self.assertIn('const effectiveMode = (mxViewMode === "split" && !canSplit) ? "all" : mxViewMode;', self.html)
+        self.assertIn('if (effectiveMode === "split") {', self.html)
+        self.assertNotIn("mx-split-toggle", self.html)
+        self.assertNotIn("mx-show-all", self.html)
+        self.assertNotIn("mx-single-controls", self.html)
 
     def test_font_card_order_and_dual_font_gate(self):
         ui_pos = self.html.find('主字体（UI）')
@@ -56,6 +65,33 @@ class PanelMatrixUITests(unittest.TestCase):
         self.assertIn("function syncFontActionInteractivity()", self.html)
         self.assertIn("if (chk) chk.disabled = actionsDisabled;", self.html)
         self.assertIn("if (btn) btn.disabled = actionsDisabled;", self.html)
+
+    def test_matrix_three_state_filter_segs_and_chunk_manual_ui(self):
+        for seg_id in (
+            "mx-db-filter-seg",
+            "mx-large-filter-seg",
+            "mx-primary-filter-seg",
+            "mx-maps-filter-seg",
+            "mx-small-filter-seg",
+        ):
+            self.assertIn(f'id="{seg_id}"', self.html)
+        for old_id in (
+            "btn-mx-db-only-abn",
+            "btn-mx-only-abn",
+            "btn-mx-primary-only-abn",
+            "btn-mx-maps-only-abn",
+            "btn-mx-small-only-abn",
+        ):
+            self.assertNotIn(old_id, self.html)
+        self.assertIn('id="modal-chunk-import-panel"', self.html)
+        self.assertIn('id="btn-chunk-toggle-import"', self.html)
+        self.assertIn('id="btn-chunk-copy-paired"', self.html)
+        self.assertIn('id="btn-chunk-import-preview"', self.html)
+        self.assertIn('id="btn-chunk-import-apply"', self.html)
+        self.assertIn('id="modal-retrans-confirm"', self.html)
+        self.assertIn('id="btn-retrans-preserve"', self.html)
+        self.assertIn('id="btn-retrans-overwrite"', self.html)
+        self.assertIn('id="btn-retrans-cancel"', self.html)
 
 
 if __name__ == "__main__":

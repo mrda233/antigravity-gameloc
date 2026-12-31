@@ -490,16 +490,37 @@ input:focus, select:focus, textarea:focus {
   padding: 2px; border-radius: 7px; width: fit-content;
 }
 .seg-group.seg-4 { display: inline-flex; align-items: center; gap: 2px; }
+.seg-group.seg-sm .seg-btn { padding: 3px 9px; font-size: 11.5px; }
 .seg-btn {
   padding: 4px 12px; border: 1px solid transparent; border-radius: 5px;
   background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 500;
   cursor: pointer; transition: all 0.13s ease; white-space: nowrap;
 }
 .seg-btn:hover { color: var(--text-primary); }
+.seg-btn:disabled { opacity: 0.42; cursor: not-allowed; }
 .seg-btn.active {
   background: var(--bg-surface); color: var(--text-primary); font-weight: 600;
   border-color: var(--border-secondary); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
+.mx-single-doc-bar {
+  display: flex; align-items: center; justify-content: flex-end;
+  gap: 10px; flex-wrap: wrap; margin-bottom: 6px;
+}
+.mx-doc-nav {
+  display: inline-flex; align-items: center;
+  border: 1px solid var(--border-primary); border-radius: 6px;
+  overflow: hidden; background: var(--bg-surface);
+}
+.mx-doc-nav-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; padding: 0; border: none;
+  background: transparent; color: var(--text-primary);
+  font-size: 15px; font-weight: 600; line-height: 1;
+  cursor: pointer; transition: background 0.13s ease;
+}
+.mx-doc-nav-btn + .mx-doc-nav-btn { border-left: 1px solid var(--border-secondary); }
+.mx-doc-nav-btn:hover { background: var(--bg-subtle); }
+.mx-doc-nav-btn:disabled { opacity: 0.35; cursor: not-allowed; background: transparent; }
 
 /* Linear Workflow Stepper (Compact Native Hierarchy) */
 .stepper { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
@@ -607,7 +628,7 @@ label.chk input { accent-color: var(--accent-primary); }
   display: flex; flex-direction: column; gap: 6px;
   padding: 10px 12px; border-radius: 8px;
   background: var(--bg-primary); border: 1px solid var(--border-secondary);
-  max-height: 260px; overflow-y: auto;
+  max-height: 260px; overflow-y: auto; scrollbar-gutter: stable;
 }
 .mx-split-grid {
   display: grid;
@@ -623,6 +644,9 @@ label.chk input { accent-color: var(--accent-primary); }
   min-width: 0;
 }
 .mx-subcard-title { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.mx-subcard .mx-groups { gap: 8px; }
+.mx-subcard .mx-group { gap: 3px; }
+.mx-subcard .mx-pr-legend { flex-basis: 100%; margin-left: 0; padding-left: 0; border-left: none; gap: 8px; }
 .mx-row { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; }
 .mx-row-idx { width: 26px; flex-shrink: 0; font-family: var(--font-mono); font-size: 11px; color: var(--text-tertiary); text-align: right; }
 .mx-groups { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -673,10 +697,38 @@ label.chk input { accent-color: var(--accent-primary); }
   background: rgba(250, 204, 21, 0.10); border: 1px solid rgba(202, 138, 4, 0.35);
   font-size: 12px; display: flex; flex-direction: column; gap: 6px;
 }
+.mx-manual-diff-box {
+  padding: 8px 10px; border-radius: 6px; margin-bottom: 8px;
+  background: rgba(14, 165, 233, 0.09); border: 1px solid rgba(2, 132, 199, 0.35);
+  font-size: 12px; display: flex; flex-direction: column; gap: 6px;
+}
+.mx-manual-tag {
+  display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 600; background: rgba(2, 132, 199, 0.14); color: #0369a1;
+}
 .mx-pair {
   padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border-secondary);
   background: var(--bg-primary); display: flex; flex-direction: column; gap: 4px; font-size: 12px;
 }
+.mx-pair.manual-edited { border-left: 3px solid #0284c7; }
+.mx-pair-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.mx-pair-tgt { line-height: 1.5; white-space: pre-wrap; word-break: break-word; cursor: text; }
+.mx-pair-edit-btn { padding: 1px 7px; font-size: 11px; flex-shrink: 0; }
+.mx-pair-editor { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+.mx-pair-editor textarea { width: 100%; min-height: 58px; font-size: 12.5px; line-height: 1.5; padding: 6px 8px; resize: vertical; }
+.mx-import-panel {
+  padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border-primary);
+  background: var(--bg-secondary); display: flex; flex-direction: column; gap: 8px; font-size: 12px;
+}
+.mx-import-diff-list {
+  max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
+  padding: 8px; border-radius: 6px; border: 1px solid var(--border-secondary); background: var(--bg-primary);
+}
+.mx-diff-warn {
+  display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px;
+  background: rgba(239, 68, 68, 0.12); color: #b91c1c; margin-top: 2px;
+}
+.mx-filter-seg { flex-shrink: 0; white-space: nowrap; }
 
 /* Centered Modal Overlay (Translate-Helper Style) */
 .modal-backdrop {
@@ -827,6 +879,10 @@ label.chk input { accent-color: var(--accent-primary); }
             <label class="chk" id="bgi-option-wrap" style="display:none;"><input type="checkbox" id="chk-merge-h" /> BGI 内联 H 子脚本</label>
             <label class="chk"><input type="checkbox" id="chk-clean-ruby" /> 清理注音标签</label>
           </div>
+        </div>
+        <div class="row" id="krkr-extract-bar" style="display:none;gap:10px;align-items:center;padding:8px 10px;border-radius:8px;background:var(--surface-2,rgba(255,255,255,0.04));border:1px solid var(--border,rgba(255,255,255,0.08));">
+          <button class="btn btn-sm btn-tonal" id="btn-launch-krkrextract" title="拉起 bin/adv/KrkrExtract/KrkrExtract.exe 解包加密 XP3">拉起 KrkrExtract</button>
+          <span class="muted-sm">拖入 data.xp3 解包至 KrkrExtract_Output 后再点「一键提取」</span>
         </div>
         <div id="detect-box" class="muted mono"></div>
       </div>
@@ -1276,9 +1332,13 @@ label.chk input { accent-color: var(--accent-primary); }
             <div class="section-title"><span class="bar-blue"></span>核心数据库切片矩阵（领航锁词 / 描述）</div>
             <span id="mx-db-total-badge" class="badge">0 块</span>
           </div>
-          <div class="row">
+          <div class="row" style="flex-shrink:0;flex-wrap:nowrap;">
             <span id="mx-db-pct-text" class="muted mono">0% (0/0)</span>
-            <button type="button" class="btn btn-xs" id="btn-mx-db-only-abn">仅看异常 (0)</button>
+            <div class="seg-group seg-sm mx-filter-seg" id="mx-db-filter-seg">
+              <button type="button" class="seg-btn active" data-filter="all">全部</button>
+              <button type="button" class="seg-btn" data-filter="abnormal">异常 (<span id="mx-db-flt-abn">0</span>)</button>
+              <button type="button" class="seg-btn" data-filter="manual">手工 (<span id="mx-db-flt-man">0</span>)</button>
+            </div>
             <button type="button" class="btn btn-xs" id="btn-mx-refresh">刷新</button>
             <button type="button" class="btn btn-xs btn-ghost" id="btn-mx-toggle-db">收起 ▴</button>
           </div>
@@ -1313,20 +1373,30 @@ label.chk input { accent-color: var(--accent-primary); }
             <span id="mx-pilot-badge" class="badge info" style="display:none;">标杆 -</span>
             <button type="button" class="btn btn-xs btn-tonal" id="btn-edit-pilot" style="display:none;">预览 / 微调标杆</button>
           </div>
-          <div class="row">
-            <label class="chk" id="mx-split-toggle-wrap" style="display:none;" title="关闭后切回单栏全宽视图，支持下拉切换文档与平铺全部"><input type="checkbox" id="mx-split-toggle" checked /> 左右分栏</label>
-            <div class="row" id="mx-single-controls">
-              <select id="mx-doc-select" style="width:auto;min-width:160px;max-width:240px;"></select>
-              <label class="chk"><input type="checkbox" id="mx-show-all" /> 显示全部</label>
+          <div class="row" style="flex-shrink:0;flex-wrap:nowrap;">
+            <div class="seg-group seg-sm" id="mx-view-mode-seg">
+              <button type="button" class="seg-btn active" data-mode="all">全部</button>
+              <button type="button" class="seg-btn" data-mode="split">分栏</button>
+              <button type="button" class="seg-btn" data-mode="single">单文件</button>
             </div>
             <button type="button" class="btn btn-xs btn-ghost" id="btn-mx-toggle-script">收起 ▴</button>
           </div>
         </div>
 
         <div id="mx-script-body" class="collapsible-body">
-          <!-- Single-panel fallback (ADV / single long doc) -->
+          <!-- Single-panel / All-panel view -->
           <div id="mx-single-wrap">
-            <div class="card-head" style="margin-bottom:6px;">
+            <div id="mx-single-doc-bar" class="mx-single-doc-bar" style="display:none;">
+              <div class="row">
+                <select id="mx-doc-select" style="width:auto;min-width:180px;max-width:300px;"></select>
+                <div class="mx-doc-nav">
+                  <button type="button" class="mx-doc-nav-btn" id="btn-mx-doc-prev" title="上一个文件">‹</button>
+                  <button type="button" class="mx-doc-nav-btn" id="btn-mx-doc-next" title="下一个文件">›</button>
+                </div>
+                <span id="mx-doc-pos" class="muted mono" style="font-size:11.5px;"></span>
+              </div>
+            </div>
+            <div class="card-head" id="mx-legend-row" style="margin-bottom:6px;">
               <div class="mx-legend">
                 <span><i class="mx-dot pending"></i>待翻 <strong id="mx-cnt-pending">0</strong></span>
                 <span><i class="mx-dot running"></i>翻译中 <strong id="mx-cnt-running">0</strong></span>
@@ -1341,9 +1411,13 @@ label.chk input { accent-color: var(--accent-primary); }
                   <span><i class="mx-dot pr-fixed"></i>已修正 <strong id="mx-large-pr-fixed">0</strong></span>
                 </span>
               </div>
-              <div class="row">
+              <div class="row" id="mx-single-status-group" style="flex-shrink:0;flex-wrap:nowrap;">
                 <span id="mx-pct-text" class="muted mono">0% (0/0)</span>
-                <button type="button" class="btn btn-xs" id="btn-mx-only-abn">仅看异常 (0)</button>
+                <div class="seg-group seg-sm mx-filter-seg" id="mx-large-filter-seg">
+                  <button type="button" class="seg-btn active" data-filter="all">全部</button>
+                  <button type="button" class="seg-btn" data-filter="abnormal">异常 (<span id="mx-large-flt-abn">0</span>)</button>
+                  <button type="button" class="seg-btn" data-filter="manual">手工 (<span id="mx-large-flt-man">0</span>)</button>
+                </div>
               </div>
             </div>
             <div id="mx-grid" class="mx-grid">
@@ -1359,15 +1433,20 @@ label.chk input { accent-color: var(--accent-primary); }
                   <span class="mx-subcard-title" id="mx-primary-title">公共事件（主剧情长轴）</span>
                   <span id="mx-primary-badge" class="badge">0 块</span>
                 </div>
-                <div class="row">
+                <div class="row" style="flex-shrink:0;flex-wrap:nowrap;">
                   <span id="mx-primary-pct" class="muted mono">0% (0/0)</span>
-                  <button type="button" class="btn btn-xs" id="btn-mx-primary-only-abn">仅看异常 (0)</button>
+                  <div class="seg-group seg-sm mx-filter-seg" id="mx-primary-filter-seg">
+                    <button type="button" class="seg-btn active" data-filter="all">全部</button>
+                    <button type="button" class="seg-btn" data-filter="abnormal">异常 (<span id="mx-primary-flt-abn">0</span>)</button>
+                    <button type="button" class="seg-btn" data-filter="manual">手工 (<span id="mx-primary-flt-man">0</span>)</button>
+                  </div>
                 </div>
               </div>
               <div class="mx-legend">
                 <span><i class="mx-dot pending"></i>待翻 <strong id="mx-primary-pending">0</strong></span>
                 <span><i class="mx-dot running"></i>翻译中 <strong id="mx-primary-running">0</strong></span>
                 <span><i class="mx-dot done"></i>已完成 <strong id="mx-primary-done">0</strong></span>
+                <span><i class="mx-dot pilot"></i>标杆 <strong id="mx-primary-pilot">0</strong></span>
                 <span><i class="mx-dot abnormal"></i>异常 <strong id="mx-primary-abnormal">0</strong></span>
                 <span class="mx-pr-legend" id="mx-primary-pr-legend">
                   <span><i class="mx-dot pr-checking"></i>校对中 <strong id="mx-primary-pr-checking">0</strong></span>
@@ -1386,10 +1465,14 @@ label.chk input { accent-color: var(--accent-primary); }
                   <span class="mx-subcard-title">大地图与其余长剧情（平铺）</span>
                   <span id="mx-maps-badge" class="badge">0 块</span>
                 </div>
-                <div class="row">
+                <div class="row" style="flex-shrink:0;flex-wrap:nowrap;">
                   <select id="mx-maps-doc-select" style="width:auto;min-width:130px;max-width:210px;"></select>
                   <span id="mx-maps-pct" class="muted mono">0% (0/0)</span>
-                  <button type="button" class="btn btn-xs" id="btn-mx-maps-only-abn">仅看异常 (0)</button>
+                  <div class="seg-group seg-sm mx-filter-seg" id="mx-maps-filter-seg">
+                    <button type="button" class="seg-btn active" data-filter="all">全部</button>
+                    <button type="button" class="seg-btn" data-filter="abnormal">异常 (<span id="mx-maps-flt-abn">0</span>)</button>
+                    <button type="button" class="seg-btn" data-filter="manual">手工 (<span id="mx-maps-flt-man">0</span>)</button>
+                  </div>
                 </div>
               </div>
               <div class="mx-legend">
@@ -1418,26 +1501,47 @@ label.chk input { accent-color: var(--accent-primary); }
             <div class="section-title"><span class="bar-blue"></span>小地图 / 短事件碎片池矩阵（扫空后自动支援主池）</div>
             <span id="mx-small-total-badge" class="badge">0 块</span>
           </div>
-          <div class="row">
-            <span id="mx-small-pct-text" class="muted mono">0% (0/0)</span>
-            <button type="button" class="btn btn-xs" id="btn-mx-small-only-abn">仅看异常 (0)</button>
+          <div class="row" style="flex-shrink:0;flex-wrap:nowrap;">
+            <div class="seg-group seg-sm" id="mx-small-view-mode-seg">
+              <button type="button" class="seg-btn active" data-mode="all">全部</button>
+              <button type="button" class="seg-btn" data-mode="single">单文件</button>
+            </div>
             <button type="button" class="btn btn-xs btn-ghost" id="btn-mx-toggle-small">收起 ▴</button>
           </div>
         </div>
         <div id="mx-small-body" class="collapsible-body">
-          <div class="mx-legend">
-            <span><i class="mx-dot pending"></i>待翻 <strong id="mx-small-pending">0</strong></span>
-            <span><i class="mx-dot running"></i>翻译中 <strong id="mx-small-running">0</strong></span>
-            <span><i class="mx-dot done"></i>已完成 <strong id="mx-small-done">0</strong></span>
-            <span><i class="mx-dot abnormal"></i>异常 <strong id="mx-small-abnormal">0</strong></span>
-            <span class="mx-pr-legend" id="mx-small-pr-legend">
-              <span><i class="mx-dot pr-checking"></i>校对中 <strong id="mx-small-pr-checking">0</strong></span>
-              <span><i class="mx-dot pr-flagged"></i>待复核 <strong id="mx-small-pr-flagged">0</strong></span>
-              <span><i class="mx-dot pr-reviewing"></i>复核中 <strong id="mx-small-pr-reviewing">0</strong></span>
-              <span><i class="mx-dot pr-passed"></i>过审 <strong id="mx-small-pr-passed">0</strong></span>
-              <span><i class="mx-dot pr-fixed"></i>已修正 <strong id="mx-small-pr-fixed">0</strong></span>
-            </span>
-            <span class="muted-sm">（&lt;1000 字小地图与短公共事件独立分池，不淹没主线剧情）</span>
+          <div id="mx-small-doc-bar" class="mx-single-doc-bar" style="display:none;">
+            <div class="row">
+              <select id="mx-small-doc-select" style="width:auto;min-width:180px;max-width:300px;"></select>
+              <div class="mx-doc-nav">
+                <button type="button" class="mx-doc-nav-btn" id="btn-mx-small-doc-prev" title="上一个文件">‹</button>
+                <button type="button" class="mx-doc-nav-btn" id="btn-mx-small-doc-next" title="下一个文件">›</button>
+              </div>
+              <span id="mx-small-doc-pos" class="muted mono" style="font-size:11.5px;"></span>
+            </div>
+          </div>
+          <div class="card-head" id="mx-small-legend-row" style="margin-bottom:6px;">
+            <div class="mx-legend">
+              <span><i class="mx-dot pending"></i>待翻 <strong id="mx-small-pending">0</strong></span>
+              <span><i class="mx-dot running"></i>翻译中 <strong id="mx-small-running">0</strong></span>
+              <span><i class="mx-dot done"></i>已完成 <strong id="mx-small-done">0</strong></span>
+              <span><i class="mx-dot abnormal"></i>异常 <strong id="mx-small-abnormal">0</strong></span>
+              <span class="mx-pr-legend" id="mx-small-pr-legend">
+                <span><i class="mx-dot pr-checking"></i>校对中 <strong id="mx-small-pr-checking">0</strong></span>
+                <span><i class="mx-dot pr-flagged"></i>待复核 <strong id="mx-small-pr-flagged">0</strong></span>
+                <span><i class="mx-dot pr-reviewing"></i>复核中 <strong id="mx-small-pr-reviewing">0</strong></span>
+                <span><i class="mx-dot pr-passed"></i>过审 <strong id="mx-small-pr-passed">0</strong></span>
+                <span><i class="mx-dot pr-fixed"></i>已修正 <strong id="mx-small-pr-fixed">0</strong></span>
+              </span>
+            </div>
+            <div class="row" id="mx-small-status-group" style="flex-shrink:0;flex-wrap:nowrap;">
+              <span id="mx-small-pct-text" class="muted mono">0% (0/0)</span>
+              <div class="seg-group seg-sm mx-filter-seg" id="mx-small-filter-seg">
+                <button type="button" class="seg-btn active" data-filter="all">全部</button>
+                <button type="button" class="seg-btn" data-filter="abnormal">异常 (<span id="mx-small-flt-abn">0</span>)</button>
+                <button type="button" class="seg-btn" data-filter="manual">手工 (<span id="mx-small-flt-man">0</span>)</button>
+              </div>
+            </div>
           </div>
           <div id="mx-small-grid" class="mx-grid">
             <div class="muted" style="text-align:center;padding:10px 0;">尚无小碎片切片记录。</div>
@@ -1523,9 +1627,12 @@ label.chk input { accent-color: var(--accent-primary); }
         <input id="ed-api-model" class="mono-in" type="text" placeholder="google/gemini-2.5-pro / deepseek-chat" />
       </div>
       <div class="field">
-        <label>API Key（仅存本地，编辑时留空保持不变）</label>
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span>API Key（仅存本地，编辑时留空保持不变）</span>
+          <span id="ed-api-key-status" class="badge" style="font-size:11px;">未配置 Key</span>
+        </label>
         <div class="row-nowrap">
-          <input id="ed-api-key" class="mono-in" type="password" placeholder="sk-..." />
+          <input id="ed-api-key" class="mono-in" type="password" placeholder="未配置 API Key，请输入 sk-..." />
           <button class="btn btn-sm" type="button" id="btn-toggle-key">显示</button>
         </div>
       </div>
@@ -1780,11 +1887,51 @@ label.chk input { accent-color: var(--accent-primary); }
     <div class="modal-body">
       <div id="modal-chunk-meta" class="muted mono"></div>
       <div id="modal-chunk-error" class="issue-box" style="display:none;"></div>
+      <div id="modal-chunk-import-panel" class="mx-import-panel" style="display:none;">
+        <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">
+          <strong>导出对照 / 外部审阅导入</strong>
+          <div class="row" style="gap:6px;">
+            <button type="button" class="btn btn-xs btn-tonal" id="btn-chunk-copy-paired">一键复制双语对照（原文 + 译文）</button>
+            <button type="button" class="btn btn-xs" id="btn-chunk-toggle-paired">查看对照文本</button>
+            <button type="button" class="btn btn-xs btn-ghost" id="btn-chunk-close-import">收起</button>
+          </div>
+        </div>
+        <textarea id="ed-chunk-paired-preview" class="mono-in" readonly style="display:none;min-height:110px;background:var(--bg-primary);"></textarea>
+        <textarea id="ed-chunk-import-raw" class="mono-in" style="min-height:110px;" placeholder="粘贴外部 AI 或人工审阅后的译文（支持「原文：[#uid].../译文：[#uid]...」双语对照格式，或纯「[#uid] ...」译文格式）..."></textarea>
+        <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">
+          <span class="muted-sm">仅内容发生变化的条目会标记为「外部导入」并锁定保护，未变动条目忽略。</span>
+          <div class="row" style="gap:6px;">
+            <button type="button" class="btn btn-xs" id="btn-chunk-import-preview">解析对比（预览 Diff）</button>
+            <button type="button" class="btn btn-xs btn-primary" id="btn-chunk-import-apply" disabled>确认覆盖导入</button>
+          </div>
+        </div>
+        <div id="chunk-import-diff-box" style="display:none;"></div>
+      </div>
       <div id="modal-chunk-pairs" class="list-box" style="max-height:380px;"></div>
     </div>
     <div class="modal-footer">
+      <button class="btn" id="btn-chunk-toggle-import" style="margin-right:auto;">导出 / 外部导入</button>
       <button class="btn" id="btn-chunk-re-main">用主力模型重翻本块</button>
       <button class="btn btn-primary" id="btn-chunk-re-lead">用领航模型重翻本块</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL 5B: RETRANSLATE MANUAL POLICY CONFIRM ==================== -->
+<div id="modal-retrans-confirm" class="modal-backdrop">
+  <div class="modal-dialog" style="max-width:440px;">
+    <div class="modal-header">
+      <div class="modal-title" style="text-align:left;">重翻本块：手工修正处理</div>
+      <button class="btn btn-xs btn-ghost" data-close="modal-retrans-confirm">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="retrans-confirm-msg" style="font-size:13px;line-height:1.6;"></div>
+      <div class="muted-sm">选择「保留」将重翻其余句子并继续锁定人工修正句；选择「覆盖」将清空本块手工修正并全部使用新译文。</div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-primary" id="btn-retrans-preserve">保留</button>
+      <button class="btn btn-danger-outline" id="btn-retrans-overwrite">覆盖</button>
+      <button class="btn" id="btn-retrans-cancel">取消</button>
     </div>
   </div>
 </div>
@@ -1993,6 +2140,14 @@ label.chk input { accent-color: var(--accent-primary); }
     if (!wrap) return;
     const isBgi = String(adapterName || "").toLowerCase().includes("bgi");
     wrap.style.display = isBgi ? "inline-flex" : "none";
+  }
+
+  function updateKrkrExtractVisibility(adapterName, needsKrkr, gameExe) {
+    const bar = $("krkr-extract-bar");
+    if (!bar) return;
+    const show = String(adapterName || "") === "kirikiri_xp3" && !!needsKrkr;
+    bar.style.display = show ? "flex" : "none";
+    bar.dataset.gameExe = show ? String(gameExe || "") : "";
   }
 
   function updateKpiDisplay(readyDocs, totalDocs, trUnits, totalUnits, patchCount, modeRaw, patchBreakdown) {
@@ -2334,11 +2489,15 @@ label.chk input { accent-color: var(--accent-primary); }
   document.querySelectorAll("[data-close]").forEach((b) => {
     b.addEventListener("click", () => closeModal(b.dataset.close));
   });
-  document.querySelectorAll(".modal-backdrop").forEach((bd) => {
-    bd.addEventListener("click", (e) => { if (e.target === bd) bd.classList.remove("open"); });
-  });
+  const EDIT_MODAL_IDS = new Set(["modal-chunk", "modal-api", "modal-guide", "modal-pilot", "modal-import"]);
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") document.querySelectorAll(".modal-backdrop.open").forEach((m) => m.classList.remove("open"));
+    if (e.key !== "Escape") return;
+    const active = document.activeElement;
+    const tag = active && active.tagName ? active.tagName.toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    const openModals = [...document.querySelectorAll(".modal-backdrop.open")];
+    if (openModals.some((m) => EDIT_MODAL_IDS.has(m.id))) return;
+    openModals.forEach((m) => m.classList.remove("open"));
   });
 
   function applyHostContext(ctx) {
@@ -2721,6 +2880,16 @@ label.chk input { accent-color: var(--accent-primary); }
       $("ed-api-base").value = profile.base_url || "";
       $("ed-api-model").value = profile.model || "";
       $("ed-api-key").value = "";
+      const hasKey = !!profile.has_api_key;
+      const keyStatusEl = $("ed-api-key-status");
+      if (hasKey) {
+        const masked = profile.api_key_masked ? (" " + profile.api_key_masked) : "";
+        $("ed-api-key").placeholder = "••••••••••••••••（已保存 Key" + masked + "，留空保持不变）";
+        if (keyStatusEl) { keyStatusEl.className = "badge ok"; keyStatusEl.textContent = "已配置 Key" + (profile.api_key_masked ? (" · " + profile.api_key_masked) : ""); }
+      } else {
+        $("ed-api-key").placeholder = "未配置 API Key，请输入 sk-...";
+        if (keyStatusEl) { keyStatusEl.className = "badge err"; keyStatusEl.textContent = "未配置 Key"; }
+      }
       $("ed-api-timeout").value = profile.timeout_sec || 120;
       $("ed-api-temp").value = (profile.temperature !== undefined) ? profile.temperature : 0.2;
       $("ed-api-effort").value = profile.reasoning_effort || "";
@@ -2742,6 +2911,9 @@ label.chk input { accent-color: var(--accent-primary); }
       $("ed-api-base").value = "";
       $("ed-api-model").value = "";
       $("ed-api-key").value = "";
+      $("ed-api-key").placeholder = "请输入 API Key（如 sk-...）";
+      const keyStatusEl = $("ed-api-key-status");
+      if (keyStatusEl) { keyStatusEl.className = "badge"; keyStatusEl.textContent = "新节点 · 待填写"; }
       $("ed-api-timeout").value = 120;
       $("ed-api-temp").value = 0.2;
       $("ed-api-effort").value = "";
@@ -3319,6 +3491,11 @@ label.chk input { accent-color: var(--accent-primary); }
       wsFormDirty = false;
       syncSaveWsButtonState();
       updateBgiOptionVisibility(mf.adapter_name);
+      updateKrkrExtractVisibility(
+        mf.adapter_name,
+        !!(mf.adapter_meta && mf.adapter_meta.needs_krkrextract),
+        (mf.adapter_meta && mf.adapter_meta.game_exe) || ""
+      );
       const patchCount = (prog.patch_files || []).length;
       const patchBd = prog.patch_breakdown || null;
       updateKpiDisplay(
@@ -3381,6 +3558,7 @@ label.chk input { accent-color: var(--accent-primary); }
       wsFormDirty = false;
       syncSaveWsButtonState();
       updateBgiOptionVisibility("");
+      updateKrkrExtractVisibility("", false, "");
       updateKpiDisplay(0, 0, 0, 0, 0, "");
       const rpgFontCard = $("card-rpg-font");
       if (rpgFontCard) rpgFontCard.style.display = "none";
@@ -3460,7 +3638,12 @@ label.chk input { accent-color: var(--accent-primary); }
       }
       return "";
     };
-    const formatApiOpt = (p) => (p.enabled === false ? "[已停用] " : "") + p.name + (p.reasoning_effort ? (" [" + p.reasoning_effort + "]") : "") + " · " + p.model;
+    const formatApiOpt = (p) =>
+      (p.enabled === false ? "[已停用] " : "") +
+      (!p.has_api_key ? "[未填Key] " : "") +
+      p.name +
+      (p.reasoning_effort ? (" [" + p.reasoning_effort + "]") : "") +
+      " · " + p.model;
     const fillStageSelect = (selEl, selectedVal, emptyLabel, roleFilter, noMatchLabel) => {
       if (!selEl) return;
       selEl.innerHTML = "";
@@ -3521,6 +3704,7 @@ label.chk input { accent-color: var(--accent-primary); }
         (p.id === apiBundle.default_main_id ? '<span class="badge ok">默认主力</span>' : '') +
         (p.id === apiBundle.default_critique_id ? '<span class="badge info">默认挑刺</span>' : '') +
         (p.id === apiBundle.default_review_id ? '<span class="badge warn">默认审核</span>' : '') +
+        (!p.has_api_key ? '<span class="badge err">未填 Key</span>' : '') +
         (!isEnabled ? '<span class="badge">已停用</span>' : '');
       div.innerHTML =
         '<span class="drag-handle" title="按住拖动调整排序">' + DRAG_GRIP_SVG + '</span>' +
@@ -4241,6 +4425,33 @@ label.chk input { accent-color: var(--accent-primary); }
     } catch (e) { showToast("保存失败: " + e.message, 3500); }
   });
 
+  function resetMatrixWorkspaceState() {
+    mxLastData = null;
+    mxActiveChunkKey = "";
+    mxActiveChunkData = null;
+    mxDbFilter = "all";
+    mxLargeFilter = "all";
+    mxMapsFilter = "all";
+    mxSmallFilter = "all";
+    [
+      "mx-db-filter-seg",
+      "mx-large-filter-seg",
+      "mx-primary-filter-seg",
+      "mx-maps-filter-seg",
+      "mx-small-filter-seg"
+    ].forEach((segId) => {
+      const seg = $(segId);
+      if (!seg) return;
+      seg.querySelectorAll(".seg-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.filter === "all");
+      });
+    });
+    ["mx-doc-select", "mx-maps-doc-select", "mx-small-doc-select"].forEach((id) => {
+      const el = $(id);
+      if (el) el.value = "";
+    });
+  }
+
   $("recent-select").addEventListener("change", async (e) => {
     if (!e.target.value) return;
     isNewWorkspaceDraft = false;
@@ -4248,6 +4459,7 @@ label.chk input { accent-color: var(--accent-primary); }
     $("inp-workspace").value = e.target.value;
     selectedDocIds.clear();
     docSelectionLoadedWs = null;
+    resetMatrixWorkspaceState();
     renderDashboard(await callTool("app_select_workspace", { workspace: e.target.value }));
     showToast("已切换工作区");
   });
@@ -4264,6 +4476,7 @@ label.chk input { accent-color: var(--accent-primary); }
       $("inp-workspace").value = picked.path;
       selectedDocIds.clear();
       docSelectionLoadedWs = null;
+      resetMatrixWorkspaceState();
       renderDashboard(await callTool("app_select_workspace", { workspace: picked.path }));
       showToast("已载入工作区：" + wsDisplayName(picked.path));
     } catch (e) { showToast("载入工作区失败: " + e.message, 3500); }
@@ -4312,18 +4525,46 @@ label.chk input { accent-color: var(--accent-primary); }
       }
       if (r.ok && r.best) {
         updateBgiOptionVisibility(r.best.adapter_name);
+        updateKrkrExtractVisibility(
+          r.best.adapter_name,
+          !!(r.best.details && r.best.details.needs_krkrextract),
+          (r.best.details && r.best.details.game_exe) || ""
+        );
         setGameTitleDisplay(draftGameTitle, r.best.engine_label || (r.best.adapter_name + " (" + r.best.engine_family + ")"));
         const srcTag = r.game_title_source === "metadata" ? "（元数据提取）" : "（目录名兜底）";
         $("detect-box").textContent = "命中: " + r.best.adapter_name + " (" + r.best.engine_family + ") — " + r.best.engine_label + " [置信度 " + r.best.confidence + ", 编码 " + r.best.encoding + "]" + (detTitle ? (" | 游戏名: " + detTitle + srcTag) : "");
         showToast("自动探测成功：" + (detTitle || r.best.adapter_name));
       } else {
         updateBgiOptionVisibility("");
+        updateKrkrExtractVisibility("", false, "");
         setGameTitleDisplay(draftGameTitle, "未识别引擎");
         $("detect-box").textContent = (r.error || "未识别到引擎") + (detTitle ? (" | 候选游戏名: " + detTitle) : "");
         showToast("未识别到引擎");
       }
     } catch (e) { showToast(e.message); }
   });
+  if ($("btn-launch-krkrextract")) {
+    $("btn-launch-krkrextract").addEventListener("click", async () => {
+      const gameDir = $("inp-game-dir").value.trim();
+      const ws = $("inp-workspace").value.trim();
+      const bar = $("krkr-extract-bar");
+      const gameExe = (bar && bar.dataset.gameExe) || "";
+      if (!gameDir && !ws) return showToast("请先选择游戏目录");
+      try {
+        const r = await callTool("gameloc_launch_krkrextract", {
+          game_dir: gameDir || undefined,
+          workspace: ws || undefined,
+          game_exe: gameExe || undefined
+        });
+        const modeHint = r.mode === "hot_inject"
+          ? ("已热注入运行中的游戏进程（PID " + (r.pid || "-") + "），请拖入 data.xp3 解包至 KrkrExtract_Output 后再点「一键提取」")
+          : ("已拉起 KrkrExtract（PID " + (r.pid || "-") + "），解包至 KrkrExtract_Output 后再点「一键提取」");
+        showToast(modeHint, 4500);
+      } catch (e) {
+        showToast(e.message, 5000);
+      }
+    });
+  }
   async function runExtractGame(cleanMode) {
     const gameDir = $("inp-game-dir").value.trim();
     const ws = $("inp-workspace").value.trim();
@@ -4917,67 +5158,168 @@ label.chk input { accent-color: var(--accent-primary); }
   if ($("chk-all-db")) $("chk-all-db").addEventListener("change", (e) => toggleVisibleGroupSelection(true, e.target.checked));
   if ($("chk-all-scripts")) $("chk-all-scripts").addEventListener("change", (e) => toggleVisibleGroupSelection(false, e.target.checked));
 
-  // Auto-Extract Work Style Guide (unified in Step 1)
+  // Auto-Extract Work Style Guide (unified in Step 1, async background polling)
+  let guideExtractPollTimer = null;
+  function stopGuideExtractPolling() {
+    if (guideExtractPollTimer) {
+      clearInterval(guideExtractPollTimer);
+      guideExtractPollTimer = null;
+    }
+  }
   async function runAutoExtractWorkGuide() {
     const ws = $("inp-workspace").value.trim();
     if (!ws) return showToast("请先载入已提取的工作区");
     const btn = $("btn-step1-extract");
     if (btn) btn.disabled = true;
-    setGuideExtractStatus("running", "进行中…");
-    showToast("领航模型正在抽样提炼作品规范（不会覆盖全局规范）...");
+    stopGuideExtractPolling();
+    setGuideExtractStatus("running", "后台提炼中…");
+    showToast("领航模型已在后台启动作品规范提炼（不会覆盖全局规范）...");
     try {
-      const r = await callTool("app_style_guides", {
-        action: "auto_extract",
+      const startRes = await callTool("app_style_guides", {
+        action: "auto_extract_start",
         workspace: ws,
         lead_api_id: $("sel-lead-api").value || $("sel-main-api").value,
         global_guide_ids: [...selectedGlobalGuideIds]
       });
-      await refresh();
-      if (r.guide && r.guide.id) $("sel-work-guide").value = r.guide.id;
-      updateWorkGuideBindBadge();
-      updateRulesSummary();
-      const ss = r.split_summary;
-      setGuideExtractStatus("done", ss ? ("已完成 (库 " + ss.db_updated + " / 表 " + ss.guide_count + ")") : "已完成");
-      showToast(ss ? ("作品规范提炼完成：回填数据库 " + ss.db_updated + " 条，写入角色表 " + ss.guide_count + " 条，原始文本已留档") : "作品规范提炼完成！", 4500);
+      if (!startRes || !startRes.ok) {
+        throw new Error((startRes && startRes.error) || "启动后台提炼失败");
+      }
+      const pollOnce = async () => {
+        try {
+          const st = await callTool("app_style_guides", {
+            action: "auto_extract_status",
+            workspace: ws
+          });
+          if (!st || st.status === "idle") {
+            stopGuideExtractPolling();
+            if (btn) btn.disabled = false;
+            return;
+          }
+          if (st.status === "running") {
+            const sec = Math.round((st.job && st.job.elapsed_sec) || 0);
+            setGuideExtractStatus("running", "后台提炼中… " + sec + "s");
+            return;
+          }
+          stopGuideExtractPolling();
+          if (st.status === "done") {
+            await refresh();
+            if (st.guide && st.guide.id) $("sel-work-guide").value = st.guide.id;
+            updateWorkGuideBindBadge();
+            updateRulesSummary();
+            const ss = st.split_summary;
+            setGuideExtractStatus("done", ss ? ("已完成 (库 " + ss.db_updated + " / 表 " + ss.guide_count + ")") : "已完成");
+            showToast(ss ? ("作品规范提炼完成：回填数据库 " + ss.db_updated + " 条，写入角色表 " + ss.guide_count + " 条，原始文本已留档") : "作品规范提炼完成！", 4500);
+          } else {
+            setGuideExtractStatus("err", "提炼失败");
+            showToast("提炼失败: " + (st.error || "未知错误"), 5000);
+          }
+          if (btn) btn.disabled = false;
+        } catch (pollErr) {
+          stopGuideExtractPolling();
+          setGuideExtractStatus("err", "状态查询失败");
+          showToast("提炼状态查询失败: " + pollErr.message, 4000);
+          if (btn) btn.disabled = false;
+        }
+      };
+      guideExtractPollTimer = setInterval(pollOnce, 2000);
     } catch (e) {
+      stopGuideExtractPolling();
       setGuideExtractStatus("err", "提炼失败");
       showToast("提炼失败: " + e.message, 4000);
-    } finally {
       if (btn) btn.disabled = false;
     }
   }
 
   // Phase 5.5 / 5.7: Multi-Container 5-Color Flywheel Chunk Matrix & Modals
-  let mxDbOnlyAbnormal = false;
-  let mxOnlyAbnormal = false;
-  let mxMapsOnlyAbnormal = false;
-  let mxSmallOnlyAbnormal = false;
-  let mxSplitEnabled = (() => {
+  let mxDbFilter = "all";       // "all" | "abnormal" | "manual"
+  let mxLargeFilter = "all";    // "all" | "abnormal" | "manual"
+  let mxMapsFilter = "all";     // "all" | "abnormal" | "manual"
+  let mxSmallFilter = "all";    // "all" | "abnormal" | "manual"
+  const MX_VIEW_MODES = ["all", "split", "single"];
+  let mxViewMode = (() => {
     try {
-      const saved = localStorage.getItem("gameloc_mx_split_enabled");
-      return saved === null ? true : saved !== "0";
+      const saved = localStorage.getItem("gameloc_mx_view_mode");
+      return MX_VIEW_MODES.includes(saved) ? saved : "all";
     } catch (_) {
-      return true;
+      return "all";
+    }
+  })();
+  const MX_SMALL_VIEW_MODES = ["all", "single"];
+  let mxSmallViewMode = (() => {
+    try {
+      const saved = localStorage.getItem("gameloc_mx_small_view_mode");
+      return MX_SMALL_VIEW_MODES.includes(saved) ? saved : "all";
+    } catch (_) {
+      return "all";
     }
   })();
   let mxLastData = null;
   let mxActiveChunkKey = "";
+  let mxActiveChunkData = null;
+  let mxPendingRetransUseLead = false;
+
+  function syncMxFilterSeg(segId, activeFilter, abnSpanId, abnCount, manSpanId, manCount) {
+    const abnEl = $(abnSpanId);
+    if (abnEl) abnEl.textContent = abnCount || 0;
+    const manEl = $(manSpanId);
+    if (manEl) manEl.textContent = manCount || 0;
+    const seg = $(segId);
+    if (!seg) return;
+    seg.querySelectorAll(".seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.filter === activeFilter);
+    });
+  }
+
+  function syncMxSmallViewModeSeg(effectiveMode, canSingle) {
+    const seg = $("mx-small-view-mode-seg");
+    if (!seg) return;
+    seg.querySelectorAll(".seg-btn").forEach((btn) => {
+      const mode = btn.dataset.mode;
+      if (mode === "single") {
+        btn.disabled = !canSingle;
+        btn.title = canSingle ? "逐个文件查看小碎片切片" : "当前无小碎片文档";
+      }
+      btn.classList.toggle("active", mode === effectiveMode);
+    });
+  }
+
+  function syncMxViewModeSeg(effectiveMode, canSplit) {
+    const seg = $("mx-view-mode-seg");
+    if (!seg) return;
+    seg.querySelectorAll(".seg-btn").forEach((btn) => {
+      const mode = btn.dataset.mode;
+      if (mode === "split") {
+        btn.disabled = !canSplit;
+        btn.title = canSplit
+          ? "左栏主剧情长轴，右栏其余大地图平铺"
+          : "仅 1 个文件，无需分栏";
+      }
+      btn.classList.toggle("active", mode === effectiveMode);
+    });
+  }
 
   async function loadMatrix() {
     const ws = $("inp-workspace").value.trim();
     if (!ws) return;
     try {
       const mapsSel = $("mx-maps-doc-select");
+      const smallSel = $("mx-small-doc-select");
       const r = await callTool("app_flywheel_matrix", {
         action: "get_matrix",
         workspace: ws,
-        doc_id: $("mx-doc-select").value || undefined,
-        show_all: $("mx-show-all").checked,
-        only_abnormal: mxOnlyAbnormal,
+        doc_id: mxViewMode === "single" ? ($("mx-doc-select").value || undefined) : undefined,
+        show_all: mxViewMode !== "single",
+        only_abnormal: mxLargeFilter === "abnormal",
+        only_manual: mxLargeFilter === "manual",
         maps_doc_id: mapsSel ? (mapsSel.value || undefined) : undefined,
-        maps_only_abnormal: mxMapsOnlyAbnormal,
-        db_only_abnormal: mxDbOnlyAbnormal,
-        small_only_abnormal: mxSmallOnlyAbnormal
+        maps_only_abnormal: mxMapsFilter === "abnormal",
+        maps_only_manual: mxMapsFilter === "manual",
+        db_only_abnormal: mxDbFilter === "abnormal",
+        db_only_manual: mxDbFilter === "manual",
+        small_doc_id: mxSmallViewMode === "single" && smallSel ? (smallSel.value || undefined) : undefined,
+        small_show_all: mxSmallViewMode === "all",
+        small_only_abnormal: mxSmallFilter === "abnormal",
+        small_only_manual: mxSmallFilter === "manual"
       });
       mxLastData = r;
       renderMatrix(r);
@@ -4992,9 +5334,12 @@ label.chk input { accent-color: var(--accent-primary); }
     const prevScrollTop = gridEl.scrollTop;
     const frag = document.createDocumentFragment();
     // Responsive cells per row (multiple of 5 so 5-cell groups stay aligned and fill container width)
+    const isSplit = !!gridEl.closest(".mx-subcard");
     const gridW = gridEl.clientWidth || (gridEl.parentElement && gridEl.parentElement.clientWidth) || 560;
-    const availW = Math.max(230, gridW - 72);
-    const groupsPerRow = Math.max(2, Math.floor((availW + 10) / 116));
+    const availW = Math.max(230, gridW - 64);
+    const groupGap = isSplit ? 8 : 10;
+    const groupStride = isSplit ? 110 : 116;
+    const groupsPerRow = Math.max(2, Math.floor((availW + groupGap) / groupStride));
     const perRow = groupsPerRow * 5;
     for (let i = 0; i < chunks.length; i += perRow) {
       const rowSlice = chunks.slice(i, i + perRow);
@@ -5018,7 +5363,8 @@ label.chk input { accent-color: var(--accent-primary); }
           btn.className = "mx-cell " + esc(ch.status || "pending") + prCls;
           const stageLabel = ch.stage === "core" ? "[核心词名]" : (ch.stage === "bulk" ? "[描述]" : "");
           const prLabel = prSt === "checking" ? " | 校对中" : (prSt === "flagged" ? " | 待领航复核" : (prSt === "reviewing" ? " | 领航复核中" : (prSt === "passed" ? " | 已过审(0修正)" : (prSt === "fixed" ? (" | 校对已修正 " + (ch.proofread_fixes || 0) + " 处") : (prSt === "failed" ? (" | 校对异常: " + (ch.proofread_error || "")) : "")))));
-          btn.title = ch.doc_id + (stageLabel ? (" " + stageLabel) : "") + " 块 " + ch.chunk_index + "/" + ch.chunk_total + " | " + ch.status + prLabel + " | " + (ch.unit_count || 0) + "条 / " + (ch.char_count || 0) + "字" + (ch.lane_id ? (" | 泳道" + ch.lane_id) : "") + (ch.error ? (" | 错误: " + ch.error) : "");
+          const manLabel = (ch.manual_fixes || 0) > 0 ? (" | 手工修正 " + ch.manual_fixes + " 处") : "";
+          btn.title = ch.doc_id + (stageLabel ? (" " + stageLabel) : "") + " 块 " + ch.chunk_index + "/" + ch.chunk_total + " | " + ch.status + prLabel + manLabel + " | " + (ch.unit_count || 0) + "条 / " + (ch.char_count || 0) + "字" + (ch.lane_id ? (" | 泳道" + ch.lane_id) : "") + (ch.error ? (" | 错误: " + ch.error) : "");
           btn.addEventListener("click", () => openChunkModal(ch.chunk_key));
           grp.appendChild(btn);
         });
@@ -5087,13 +5433,13 @@ label.chk input { accent-color: var(--accent-primary); }
     const dbDone = (dbc.done || 0) + (dbc.pilot || 0);
     const dbPct = dbc.total > 0 ? Math.round((dbDone / dbc.total) * 100) : 0;
     $("mx-db-pct-text").textContent = dbPct + "% (" + dbDone + "/" + (dbc.total || 0) + ")";
-    const dbAbnBtn = $("btn-mx-db-only-abn");
-    dbAbnBtn.textContent = "仅看异常 (" + ((dbc.abnormal || 0) + (dbc.pr_failed || 0)) + ")";
-    dbAbnBtn.classList.toggle("btn-danger-outline", mxDbOnlyAbnormal);
+    syncMxFilterSeg("mx-db-filter-seg", mxDbFilter, "mx-db-flt-abn", (dbc.abnormal || 0) + (dbc.pr_failed || 0), "mx-db-flt-man", dbc.manual || 0);
     renderMatrixCells(
       $("mx-db-grid"),
       dbm.chunks || [],
-      mxDbOnlyAbnormal ? "数据库当前无异常切片。" : "尚无数据库切片记录；点击上方领航锁词后将一排展示全部数据库块。"
+      mxDbFilter === "abnormal"
+        ? "数据库当前无异常切片。"
+        : (mxDbFilter === "manual" ? "数据库当前无手工修正切片。" : "尚无数据库切片记录；点击上方领航锁词后将一排展示全部数据库块。")
     );
 
     // 2. Large Story Pool Matrix (Split View for RPG: Left=Primary Long Script, Right=All Large Maps Flattened)
@@ -5109,17 +5455,15 @@ label.chk input { accent-color: var(--accent-primary); }
     }
 
     const sp = scm.large_split || { enabled: false };
-    const splitToggleWrap = $("mx-split-toggle-wrap");
-    const splitToggle = $("mx-split-toggle");
-    if (splitToggleWrap) splitToggleWrap.style.display = sp.enabled ? "inline-flex" : "none";
-    if (splitToggle) splitToggle.checked = mxSplitEnabled;
-    const useSplit = !!(sp.enabled && mxSplitEnabled);
+    const canSplit = !!(sp && sp.enabled);
+    const effectiveMode = (mxViewMode === "split" && !canSplit) ? "all" : mxViewMode;
+    syncMxViewModeSeg(effectiveMode, canSplit);
     const largeAllTotal = (scm.large_all_counts && scm.large_all_counts.total) || (scm.large_counts && scm.large_counts.total) || 0;
     $("mx-total-badge").textContent = largeAllTotal + " 块";
 
-    if (useSplit) {
+    if (effectiveMode === "split") {
       $("mx-single-wrap").style.display = "none";
-      $("mx-single-controls").style.display = "none";
+      $("mx-single-doc-bar").style.display = "none";
       $("mx-split-wrap").style.display = "grid";
 
       // Left: Primary Long Script (e.g. script_CommonEvents)
@@ -5131,16 +5475,18 @@ label.chk input { accent-color: var(--accent-primary); }
       $("mx-primary-pct").textContent = pPct + "% (" + pDone + "/" + (pc.total || 0) + ")";
       $("mx-primary-pending").textContent = pc.pending || 0;
       $("mx-primary-running").textContent = pc.running || 0;
-      $("mx-primary-done").textContent = pDone;
+      $("mx-primary-done").textContent = pc.done || 0;
+      const pPilotEl = $("mx-primary-pilot");
+      if (pPilotEl) pPilotEl.textContent = pc.pilot || 0;
       $("mx-primary-abnormal").textContent = (pc.abnormal || 0) + (pc.pr_failed || 0);
       updateProofreadLegend("mx-primary", pc);
-      const pAbnBtn = $("btn-mx-primary-only-abn");
-      pAbnBtn.textContent = "仅看异常 (" + ((pc.abnormal || 0) + (pc.pr_failed || 0)) + ")";
-      pAbnBtn.classList.toggle("btn-danger-outline", mxOnlyAbnormal);
+      syncMxFilterSeg("mx-primary-filter-seg", mxLargeFilter, "mx-primary-flt-abn", (pc.abnormal || 0) + (pc.pr_failed || 0), "mx-primary-flt-man", pc.manual || 0);
       renderMatrixCells(
         $("mx-primary-grid"),
         sp.primary_chunks || [],
-        mxOnlyAbnormal ? "主剧情当前无异常切片。" : "尚无主剧情切片。"
+        mxLargeFilter === "abnormal"
+          ? "主剧情当前无异常切片。"
+          : (mxLargeFilter === "manual" ? "主剧情当前无手工修正切片。" : "尚无主剧情切片。")
       );
 
       // Right: All Other Large Maps Flattened (with optional per-map filter)
@@ -5154,9 +5500,7 @@ label.chk input { accent-color: var(--accent-primary); }
       $("mx-maps-done").textContent = mDone;
       $("mx-maps-abnormal").textContent = (mc.abnormal || 0) + (mc.pr_failed || 0);
       updateProofreadLegend("mx-maps", mc);
-      const mAbnBtn = $("btn-mx-maps-only-abn");
-      mAbnBtn.textContent = "仅看异常 (" + ((mc.abnormal || 0) + (mc.pr_failed || 0)) + ")";
-      mAbnBtn.classList.toggle("btn-danger-outline", mxMapsOnlyAbnormal);
+      syncMxFilterSeg("mx-maps-filter-seg", mxMapsFilter, "mx-maps-flt-abn", (mc.abnormal || 0) + (mc.pr_failed || 0), "mx-maps-flt-man", mc.manual || 0);
 
       const mSel = $("mx-maps-doc-select");
       const prevMapsDoc = sp.maps_selected_doc_id || "";
@@ -5177,11 +5521,23 @@ label.chk input { accent-color: var(--accent-primary); }
       renderMatrixCells(
         $("mx-maps-grid"),
         sp.maps_chunks || [],
-        mxMapsOnlyAbnormal ? "大地图当前无异常切片。" : "尚无大地图切片。"
+        mxMapsFilter === "abnormal"
+          ? "大地图当前无异常切片。"
+          : (mxMapsFilter === "manual" ? "大地图当前无手工修正切片。" : "尚无大地图切片。")
       );
     } else {
       $("mx-single-wrap").style.display = "block";
-      $("mx-single-controls").style.display = "flex";
+      const docBarEl = $("mx-single-doc-bar");
+      const legendRowEl = $("mx-legend-row");
+      const statusGroupEl = $("mx-single-status-group");
+      docBarEl.style.display = effectiveMode === "single" ? "flex" : "none";
+      if (statusGroupEl) {
+        if (effectiveMode === "single") {
+          if (statusGroupEl.parentElement !== docBarEl) docBarEl.appendChild(statusGroupEl);
+        } else if (legendRowEl && statusGroupEl.parentElement !== legendRowEl) {
+          legendRowEl.appendChild(statusGroupEl);
+        }
+      }
       $("mx-split-wrap").style.display = "none";
 
       const docs = (scm.large_docs && scm.large_docs.length) ? scm.large_docs : (scm.docs || []);
@@ -5199,6 +5555,13 @@ label.chk input { accent-color: var(--accent-primary); }
           sel.appendChild(opt);
         });
       }
+      const prevBtn = $("btn-mx-doc-prev");
+      const nextBtn = $("btn-mx-doc-next");
+      const posEl = $("mx-doc-pos");
+      const selIdx = sel.selectedIndex >= 0 ? sel.selectedIndex : 0;
+      if (prevBtn) prevBtn.disabled = docs.length <= 1 || selIdx <= 0;
+      if (nextBtn) nextBtn.disabled = docs.length <= 1 || selIdx >= docs.length - 1;
+      if (posEl) posEl.textContent = docs.length ? ((selIdx + 1) + " / " + docs.length) : "0 / 0";
 
       const c = scm.large_counts || scm.counts || { pending: 0, running: 0, done: 0, pilot: 0, abnormal: 0, total: 0 };
       const largeChunks = Array.isArray(scm.large_chunks) ? scm.large_chunks : (scm.chunks || []);
@@ -5208,9 +5571,7 @@ label.chk input { accent-color: var(--accent-primary); }
       $("mx-cnt-pilot").textContent = c.pilot || 0;
       $("mx-cnt-abnormal").textContent = (c.abnormal || 0) + (c.pr_failed || 0);
       updateProofreadLegend("mx-large", c);
-      const abnBtn = $("btn-mx-only-abn");
-      abnBtn.textContent = "仅看异常 (" + ((c.abnormal || 0) + (c.pr_failed || 0)) + ")";
-      abnBtn.classList.toggle("btn-danger-outline", mxOnlyAbnormal);
+      syncMxFilterSeg("mx-large-filter-seg", mxLargeFilter, "mx-large-flt-abn", (c.abnormal || 0) + (c.pr_failed || 0), "mx-large-flt-man", c.manual || 0);
 
       const finished = (c.done || 0) + (c.pilot || 0);
       const pct = c.total > 0 ? Math.round((finished / c.total) * 100) : 0;
@@ -5219,43 +5580,200 @@ label.chk input { accent-color: var(--accent-primary); }
       renderMatrixCells(
         $("mx-grid"),
         largeChunks,
-        mxOnlyAbnormal ? "长剧情主池当前无异常切片。" : "领航定调批准后启动主力剧情翻译，此处将独立呈现长剧情主池切片矩阵。"
+        mxLargeFilter === "abnormal"
+          ? "长剧情主池当前无异常切片。"
+          : (mxLargeFilter === "manual" ? "长剧情主池当前无手工修正切片。" : "领航定调批准后启动主力剧情翻译，此处将独立呈现长剧情主池切片矩阵。")
       );
     }
 
     // 3. Small Fragment Pool Matrix (Tiny Maps / Short Events)
+    const smallDocs = Array.isArray(scm.small_docs) ? scm.small_docs : [];
+    const canSmallSingle = smallDocs.length > 0;
+    const effectiveSmallMode = (mxSmallViewMode === "single" && !canSmallSingle) ? "all" : mxSmallViewMode;
+    syncMxSmallViewModeSeg(effectiveSmallMode, canSmallSingle);
+
+    const smDocBar = $("mx-small-doc-bar");
+    const smLegendRow = $("mx-small-legend-row");
+    const smStatusGroup = $("mx-small-status-group");
+    if (smDocBar) smDocBar.style.display = effectiveSmallMode === "single" ? "flex" : "none";
+    if (smStatusGroup) {
+      if (effectiveSmallMode === "single" && smDocBar) {
+        if (smStatusGroup.parentElement !== smDocBar) smDocBar.appendChild(smStatusGroup);
+      } else if (smLegendRow && smStatusGroup.parentElement !== smLegendRow) {
+        smLegendRow.appendChild(smStatusGroup);
+      }
+    }
+
+    const smSel = $("mx-small-doc-select");
+    if (smSel) {
+      const prevSmallVal = scm.small_selected_doc_id || smSel.value || "";
+      smSel.innerHTML = "";
+      if (!smallDocs.length) {
+        smSel.innerHTML = '<option value="">（尚无小碎片文档）</option>';
+      } else {
+        smallDocs.forEach((d) => {
+          const opt = document.createElement("option");
+          opt.value = d.doc_id;
+          opt.textContent = d.doc_id + " (" + (d.done + d.pilot) + "/" + d.total + (d.abnormal > 0 ? (" · 异常" + d.abnormal) : "") + ")";
+          if (d.doc_id === prevSmallVal) opt.selected = true;
+          smSel.appendChild(opt);
+        });
+      }
+      const smPrevBtn = $("btn-mx-small-doc-prev");
+      const smNextBtn = $("btn-mx-small-doc-next");
+      const smPosEl = $("mx-small-doc-pos");
+      const smIdx = smSel.selectedIndex >= 0 ? smSel.selectedIndex : 0;
+      if (smPrevBtn) smPrevBtn.disabled = smallDocs.length <= 1 || smIdx <= 0;
+      if (smNextBtn) smNextBtn.disabled = smallDocs.length <= 1 || smIdx >= smallDocs.length - 1;
+      if (smPosEl) smPosEl.textContent = smallDocs.length ? ((smIdx + 1) + " / " + smallDocs.length) : "0 / 0";
+    }
+
     const smc = scm.small_counts || { pending: 0, running: 0, done: 0, pilot: 0, abnormal: 0, total: 0 };
+    const smallAllTotal = (scm.small_all_counts && scm.small_all_counts.total) || (smc.total || 0);
     const smallChunks = Array.isArray(scm.small_chunks) ? scm.small_chunks : [];
     const smDone = (smc.done || 0) + (smc.pilot || 0);
     const smPct = smc.total > 0 ? Math.round((smDone / smc.total) * 100) : 0;
-    $("mx-small-total-badge").textContent = (smc.total || 0) + " 块";
+    $("mx-small-total-badge").textContent = smallAllTotal + " 块";
     $("mx-small-pending").textContent = smc.pending || 0;
     $("mx-small-running").textContent = smc.running || 0;
     $("mx-small-done").textContent = smDone;
     $("mx-small-abnormal").textContent = (smc.abnormal || 0) + (smc.pr_failed || 0);
     updateProofreadLegend("mx-small", smc);
     $("mx-small-pct-text").textContent = smPct + "% (" + smDone + "/" + (smc.total || 0) + ")";
-    const smAbnBtn = $("btn-mx-small-only-abn");
-    smAbnBtn.textContent = "仅看异常 (" + ((smc.abnormal || 0) + (smc.pr_failed || 0)) + ")";
-    smAbnBtn.classList.toggle("btn-danger-outline", mxSmallOnlyAbnormal);
+    syncMxFilterSeg("mx-small-filter-seg", mxSmallFilter, "mx-small-flt-abn", (smc.abnormal || 0) + (smc.pr_failed || 0), "mx-small-flt-man", smc.manual || 0);
     renderMatrixCells(
       $("mx-small-grid"),
       smallChunks,
-      mxSmallOnlyAbnormal ? "小碎片池当前无异常切片。" : "尚无小碎片切片记录；启动主力剧情飞轮后，小地图与短事件将独立在此刷绿。"
+      mxSmallFilter === "abnormal"
+        ? "小碎片池当前无异常切片。"
+        : (mxSmallFilter === "manual" ? "小碎片池当前无手工修正切片。" : "尚无小碎片切片记录；启动主力剧情飞轮后，小地图与短事件将独立在此刷绿。")
     );
   }
 
-  async function openChunkModal(chunkKey) {
+  async function saveInlineManualEdit(uid, newText) {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws || !mxActiveChunkKey) return;
+    try {
+      const r = await callTool("app_flywheel_matrix", {
+        action: "save_manual_edit",
+        workspace: ws,
+        chunk_key: mxActiveChunkKey,
+        uid: uid,
+        target: newText,
+        source: "inline"
+      });
+      if (!r.ok) {
+        showToast("保存失败: " + (r.error || ""), 3500);
+        return;
+      }
+      const nApp = (r.applied || []).length;
+      const nRev = (r.reverted || []).length;
+      showToast(nApp ? ("已保存手工修正 [#" + uid + "]") : (nRev ? ("已自动还原 [#" + uid + "]") : "译文未变化"), 2200);
+      await loadMatrix();
+      await openChunkModal(mxActiveChunkKey, true);
+    } catch (e) {
+      showToast("保存失败: " + e.message, 3500);
+    }
+  }
+
+  async function revertManualEdit(uid) {
+    const ws = $("inp-workspace").value.trim();
+    if (!ws || !mxActiveChunkKey) return;
+    try {
+      const payload = { action: "revert_manual_edit", workspace: ws, chunk_key: mxActiveChunkKey };
+      if (uid) payload.uid = uid;
+      const r = await callTool("app_flywheel_matrix", payload);
+      if (!r.ok) {
+        showToast("还原失败: " + (r.error || ""), 3500);
+        return;
+      }
+      showToast(uid ? ("已还原 [#" + uid + "]") : ("已还原本块全部 " + (r.reverted || []).length + " 处手工修正"), 2500);
+      await loadMatrix();
+      await openChunkModal(mxActiveChunkKey, true);
+    } catch (e) {
+      showToast("还原失败: " + e.message, 3500);
+    }
+  }
+
+  function resetChunkImportPanel(pairedText) {
+    const panel = $("modal-chunk-import-panel");
+    const previewTa = $("ed-chunk-paired-preview");
+    const rawTa = $("ed-chunk-import-raw");
+    const diffBox = $("chunk-import-diff-box");
+    const applyBtn = $("btn-chunk-import-apply");
+    if (panel) panel.style.display = "none";
+    if (previewTa) {
+      previewTa.value = pairedText || "";
+      previewTa.style.display = "none";
+    }
+    if (rawTa) rawTa.value = "";
+    if (diffBox) {
+      diffBox.innerHTML = "";
+      diffBox.style.display = "none";
+    }
+    if (applyBtn) applyBtn.disabled = true;
+  }
+
+  function renderImportDiffPreview(r) {
+    const diffBox = $("chunk-import-diff-box");
+    const applyBtn = $("btn-chunk-import-apply");
+    if (!diffBox) return;
+    const diffs = Array.isArray(r.diffs) ? r.diffs : [];
+    const missing = Array.isArray(r.missing_uids) ? r.missing_uids : [];
+    const extra = Array.isArray(r.extra_uids) ? r.extra_uids : [];
+    const dups = Array.isArray(r.duplicates) ? r.duplicates : [];
+    let html = '<div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;">' +
+      '<span>解析 <strong>' + (r.parsed_count || 0) + '</strong> 条 · 变动 <strong>' + diffs.length + '</strong> 条' +
+      (r.warning_count ? (' · <span style="color:#b91c1c;">控制符警告 ' + r.warning_count + ' 条</span>') : '') + '</span>' +
+      '</div>';
+    if (missing.length) {
+      html += '<div class="mx-diff-warn">缺失 UID（' + missing.length + '）：' + esc(missing.slice(0, 12).map((u) => "[#" + u + "]").join(" ")) + (missing.length > 12 ? " ..." : "") + '</div>';
+    }
+    if (extra.length) {
+      html += '<div class="mx-diff-warn">多余 UID（' + extra.length + '，将忽略）：' + esc(extra.slice(0, 12).map((u) => "[#" + u + "]").join(" ")) + (extra.length > 12 ? " ..." : "") + '</div>';
+    }
+    if (dups.length) {
+      html += '<div class="mx-diff-warn">重复 UID（' + dups.length + '）：' + esc(dups.slice(0, 8).map((u) => "[#" + u + "]").join(" ")) + '</div>';
+    }
+    if (!diffs.length) {
+      html += '<div class="muted-sm" style="margin-top:4px;">未检测到译文变动，无需导入。</div>';
+    } else {
+      html += '<div class="mx-import-diff-list" style="margin-top:6px;">' +
+        diffs.map((d) =>
+          '<div style="border-bottom:1px dashed var(--border-secondary);padding-bottom:5px;">' +
+          '<div class="mono muted-sm">[#' + esc(d.uid) + ']</div>' +
+          '<div class="muted-sm" style="text-decoration:line-through;">' + esc(d.before || "") + '</div>' +
+          '<div>→ ' + esc(d.after || "") + '</div>' +
+          (Array.isArray(d.tag_warnings) && d.tag_warnings.length
+            ? d.tag_warnings.map((w) => '<div class="mx-diff-warn">' + esc(w) + '</div>').join("")
+            : '') +
+          '</div>'
+        ).join("") +
+        '</div>';
+    }
+    diffBox.innerHTML = html;
+    diffBox.style.display = "block";
+    if (applyBtn) applyBtn.disabled = diffs.length === 0;
+  }
+
+  async function openChunkModal(chunkKey, keepImportState) {
     const ws = $("inp-workspace").value.trim();
     if (!ws) return;
     mxActiveChunkKey = chunkKey;
     try {
       const r = await callTool("app_flywheel_matrix", { action: "get_chunk", workspace: ws, chunk_key: chunkKey });
       const ch = r.chunk || {};
+      mxActiveChunkData = ch;
+      if (!keepImportState) {
+        resetChunkImportPanel(ch.export_paired_text || "");
+      } else {
+        const previewTa = $("ed-chunk-paired-preview");
+        if (previewTa) previewTa.value = ch.export_paired_text || "";
+      }
       $("modal-chunk-title").textContent = ch.chunk_key || chunkKey;
       $("modal-chunk-status").textContent = ch.status || "-";
       $("modal-chunk-status").className = "badge " + (ch.status === "done" ? "ok" : (ch.status === "abnormal" ? "err" : (ch.status === "pilot" ? "info" : "warn")));
-      $("modal-chunk-meta").textContent = "文档: " + (ch.doc_id || "-") + " · 块 " + (ch.chunk_index || 0) + "/" + (ch.chunk_total || 0) + " · 泳道 " + (ch.lane_id || "-") + " · 纪元 " + (ch.epoch_id || "-") + (ch.model ? (" · 模型 " + ch.model) : "");
+      $("modal-chunk-meta").textContent = "文档: " + (ch.doc_id || "-") + " · 块 " + (ch.chunk_index || 0) + "/" + (ch.chunk_total || 0) + " · 泳道 " + (ch.lane_id || "-") + " · 纪元 " + (ch.epoch_id || "-") + (ch.model ? (" · 模型 " + ch.model) : "") + ((ch.manual_fixes || 0) > 0 ? (" · 手工修正 " + ch.manual_fixes + " 处") : "");
       if (ch.error || ch.proofread_error) {
         $("modal-chunk-error").textContent = (ch.error ? ("异常信息：" + ch.error) : "") + (ch.proofread_error ? ((ch.error ? " | " : "") + "校对异常：" + ch.proofread_error) : "");
         $("modal-chunk-error").style.display = "block";
@@ -5277,20 +5795,166 @@ label.chk input { accent-color: var(--accent-primary); }
           ).join("");
         box.appendChild(diffBox);
       }
+      if (Array.isArray(ch.manual_changes) && ch.manual_changes.length) {
+        const manBox = document.createElement("div");
+        manBox.className = "mx-manual-diff-box";
+        const headRow = document.createElement("div");
+        headRow.className = "row";
+        headRow.style.justifyContent = "space-between";
+        headRow.innerHTML = '<div><strong>已手工修正 ' + ch.manual_changes.length + ' 处</strong>（已锁定，自动校对不会覆盖）</div>';
+        const revAllBtn = document.createElement("button");
+        revAllBtn.type = "button";
+        revAllBtn.className = "btn btn-xs";
+        revAllBtn.textContent = "全部还原";
+        revAllBtn.addEventListener("click", () => revertManualEdit(null));
+        headRow.appendChild(revAllBtn);
+        manBox.appendChild(headRow);
+        ch.manual_changes.forEach((mchg) => {
+          const item = document.createElement("div");
+          item.style.borderTop = "1px dashed rgba(2,132,199,0.25)";
+          item.style.paddingTop = "4px";
+          const srcLabel = mchg.source === "external_import" ? "外部导入" : "行内微调";
+          const top = document.createElement("div");
+          top.className = "row";
+          top.style.justifyContent = "space-between";
+          top.innerHTML = '<div class="row" style="gap:6px;"><span class="mono muted-sm">[#' + esc(mchg.uid) + ']</span><span class="mx-manual-tag">' + esc(srcLabel) + '</span></div>';
+          const revBtn = document.createElement("button");
+          revBtn.type = "button";
+          revBtn.className = "btn btn-xs btn-ghost";
+          revBtn.textContent = "还原";
+          revBtn.addEventListener("click", () => revertManualEdit(mchg.uid));
+          top.appendChild(revBtn);
+          item.appendChild(top);
+          const diffBody = document.createElement("div");
+          diffBody.innerHTML =
+            '<div class="muted-sm" style="text-decoration:line-through;">' + esc(mchg.before || "") + '</div>' +
+            '<div>→ ' + esc(mchg.after || "") + '</div>';
+          item.appendChild(diffBody);
+          manBox.appendChild(item);
+        });
+        box.appendChild(manBox);
+      }
       (r.pairs || []).forEach((p) => {
         const div = document.createElement("div");
-        div.className = "mx-pair";
+        div.className = "mx-pair" + (p.manual_edited ? " manual-edited" : "");
         const tag = p.speaker ? ("【" + p.speaker + "】") : (p.field_name ? ("[" + p.field_name + "]") : "");
-        div.innerHTML =
-          '<div class="muted-sm mono">[#' + esc(p.uid) + '] ' + esc(tag) + esc(p.source) + '</div>' +
-          '<div>' + (p.target ? esc(tag + p.target) : '<span class="muted-sm">（尚未翻译）</span>') + '</div>';
+
+        const head = document.createElement("div");
+        head.className = "mx-pair-head";
+        const srcEl = document.createElement("div");
+        srcEl.className = "muted-sm mono";
+        srcEl.textContent = "[#" + p.uid + "] " + tag + (p.source || "");
+        const actions = document.createElement("div");
+        actions.className = "row";
+        actions.style.gap = "4px";
+        actions.style.flexShrink = "0";
+        if (p.manual_edited) {
+          const badge = document.createElement("span");
+          badge.className = "mx-manual-tag";
+          badge.textContent = "已手工";
+          actions.appendChild(badge);
+        }
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn btn-xs btn-ghost mx-pair-edit-btn";
+        editBtn.textContent = "编辑";
+        actions.appendChild(editBtn);
+        head.appendChild(srcEl);
+        head.appendChild(actions);
+        div.appendChild(head);
+
+        const tgtEl = document.createElement("div");
+        tgtEl.className = "mx-pair-tgt";
+        tgtEl.title = "双击或点击右上角「编辑」修改译文";
+        if (p.target) {
+          tgtEl.textContent = tag + p.target;
+        } else {
+          tgtEl.innerHTML = '<span class="muted-sm">（尚未翻译）</span>';
+        }
+        div.appendChild(tgtEl);
+
+        let editorWrap = null;
+        const openInlineEditor = () => {
+          if (editorWrap) return;
+          tgtEl.style.display = "none";
+          editBtn.style.display = "none";
+          editorWrap = document.createElement("div");
+          editorWrap.className = "mx-pair-editor";
+          const ta = document.createElement("textarea");
+          ta.value = p.target || "";
+          const bar = document.createElement("div");
+          bar.className = "row";
+          bar.style.justifyContent = "flex-end";
+          bar.style.gap = "6px";
+          if (p.manual_edited) {
+            const revBtn = document.createElement("button");
+            revBtn.type = "button";
+            revBtn.className = "btn btn-xs";
+            revBtn.style.marginRight = "auto";
+            revBtn.textContent = "还原";
+            revBtn.addEventListener("click", () => revertManualEdit(p.uid));
+            bar.appendChild(revBtn);
+          }
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.className = "btn btn-xs";
+          cancelBtn.textContent = "取消";
+          const closeInlineEditor = () => {
+            if (editorWrap && editorWrap.parentElement) editorWrap.parentElement.removeChild(editorWrap);
+            editorWrap = null;
+            tgtEl.style.display = "";
+            editBtn.style.display = "";
+          };
+          cancelBtn.addEventListener("click", closeInlineEditor);
+
+          const saveBtn = document.createElement("button");
+          saveBtn.type = "button";
+          saveBtn.className = "btn btn-xs btn-primary";
+          saveBtn.textContent = "保存 (Ctrl+Enter)";
+          const doSave = async () => {
+            saveBtn.disabled = true;
+            await saveInlineManualEdit(p.uid, ta.value);
+          };
+          saveBtn.addEventListener("click", doSave);
+          ta.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
+              ev.preventDefault();
+              doSave();
+            } else if (ev.key === "Escape") {
+              ev.preventDefault();
+              closeInlineEditor();
+            }
+          });
+          bar.appendChild(cancelBtn);
+          bar.appendChild(saveBtn);
+          editorWrap.appendChild(ta);
+          editorWrap.appendChild(bar);
+          div.appendChild(editorWrap);
+          ta.focus();
+          ta.setSelectionRange(ta.value.length, ta.value.length);
+        };
+
+        editBtn.addEventListener("click", openInlineEditor);
+        tgtEl.addEventListener("dblclick", openInlineEditor);
         box.appendChild(div);
       });
       openModal("modal-chunk");
     } catch (e) { showToast("加载切片失败: " + e.message, 3500); }
   }
 
-  async function retranslateActiveChunk(useLead) {
+  function requestRetranslateActiveChunk(useLead) {
+    if (!mxActiveChunkKey) return;
+    const manCount = (mxActiveChunkData && mxActiveChunkData.manual_fixes) || 0;
+    if (manCount > 0) {
+      mxPendingRetransUseLead = !!useLead;
+      $("retrans-confirm-msg").textContent = "本块包含 " + manCount + " 处手工修正，重翻时如何处理？";
+      openModal("modal-retrans-confirm");
+      return;
+    }
+    executeRetranslateActiveChunk(!!useLead, "preserve");
+  }
+
+  async function executeRetranslateActiveChunk(useLead, manualPolicy) {
     const ws = $("inp-workspace").value.trim();
     if (!ws || !mxActiveChunkKey) return;
     const btnMain = $("btn-chunk-re-main");
@@ -5303,6 +5967,7 @@ label.chk input { accent-color: var(--accent-primary); }
         workspace: ws,
         chunk_key: mxActiveChunkKey,
         use_lead: !!useLead,
+        manual_policy: manualPolicy || "preserve",
         main_api_id: $("sel-main-api").value || undefined,
         lead_api_id: $("sel-lead-api").value || undefined,
         global_guide_ids: [...selectedGlobalGuideIds],
@@ -5320,33 +5985,187 @@ label.chk input { accent-color: var(--accent-primary); }
     }
   }
 
-  const mxSplitToggleEl = $("mx-split-toggle");
-  if (mxSplitToggleEl) {
-    mxSplitToggleEl.checked = mxSplitEnabled;
-    mxSplitToggleEl.addEventListener("change", () => {
-      mxSplitEnabled = !!mxSplitToggleEl.checked;
-      try { localStorage.setItem("gameloc_mx_split_enabled", mxSplitEnabled ? "1" : "0"); } catch (_) {}
-      if (mxLastData) renderMatrix(mxLastData);
-      else loadMatrix();
+  const mxViewModeSeg = $("mx-view-mode-seg");
+  if (mxViewModeSeg) {
+    syncMxViewModeSeg(mxViewMode, false);
+    mxViewModeSeg.addEventListener("click", (ev) => {
+      const btn = ev.target.closest(".seg-btn");
+      if (!btn || btn.disabled) return;
+      const mode = btn.dataset.mode;
+      if (!MX_VIEW_MODES.includes(mode) || mode === mxViewMode) return;
+      mxViewMode = mode;
+      try { localStorage.setItem("gameloc_mx_view_mode", mxViewMode); } catch (_) {}
+      const canSplit = !!(mxLastData && mxLastData.script_matrix && mxLastData.script_matrix.large_split && mxLastData.script_matrix.large_split.enabled);
+      syncMxViewModeSeg((mxViewMode === "split" && !canSplit) ? "all" : mxViewMode, canSplit);
+      loadMatrix();
     });
   }
-  $("mx-doc-select").addEventListener("change", () => { $("mx-show-all").checked = false; loadMatrix(); });
-  $("mx-show-all").addEventListener("change", loadMatrix);
+  $("mx-doc-select").addEventListener("change", loadMatrix);
+  $("btn-mx-doc-prev").addEventListener("click", () => {
+    const sel = $("mx-doc-select");
+    if (sel.selectedIndex > 0) {
+      sel.selectedIndex -= 1;
+      loadMatrix();
+    }
+  });
+  $("btn-mx-doc-next").addEventListener("click", () => {
+    const sel = $("mx-doc-select");
+    if (sel.selectedIndex >= 0 && sel.selectedIndex < sel.options.length - 1) {
+      sel.selectedIndex += 1;
+      loadMatrix();
+    }
+  });
   $("mx-maps-doc-select").addEventListener("change", loadMatrix);
   $("btn-mx-refresh").addEventListener("click", loadMatrix);
-  $("btn-mx-db-only-abn").addEventListener("click", () => { mxDbOnlyAbnormal = !mxDbOnlyAbnormal; loadMatrix(); });
-  $("btn-mx-only-abn").addEventListener("click", () => { mxOnlyAbnormal = !mxOnlyAbnormal; loadMatrix(); });
-  $("btn-mx-primary-only-abn").addEventListener("click", () => { mxOnlyAbnormal = !mxOnlyAbnormal; loadMatrix(); });
-  $("btn-mx-maps-only-abn").addEventListener("click", () => { mxMapsOnlyAbnormal = !mxMapsOnlyAbnormal; loadMatrix(); });
-  $("btn-mx-small-only-abn").addEventListener("click", () => { mxSmallOnlyAbnormal = !mxSmallOnlyAbnormal; loadMatrix(); });
+
+  function bindMxFilterSeg(segId, getter, setter) {
+    const seg = $(segId);
+    if (!seg) return;
+    seg.addEventListener("click", (ev) => {
+      const btn = ev.target.closest(".seg-btn");
+      if (!btn || btn.disabled) return;
+      const flt = btn.dataset.filter;
+      if (!flt || flt === getter()) return;
+      setter(flt);
+      loadMatrix();
+    });
+  }
+  bindMxFilterSeg("mx-db-filter-seg", () => mxDbFilter, (v) => { mxDbFilter = v; });
+  bindMxFilterSeg("mx-large-filter-seg", () => mxLargeFilter, (v) => { mxLargeFilter = v; });
+  bindMxFilterSeg("mx-primary-filter-seg", () => mxLargeFilter, (v) => { mxLargeFilter = v; });
+  bindMxFilterSeg("mx-maps-filter-seg", () => mxMapsFilter, (v) => { mxMapsFilter = v; });
+  bindMxFilterSeg("mx-small-filter-seg", () => mxSmallFilter, (v) => { mxSmallFilter = v; });
+
+  const mxSmallViewModeSeg = $("mx-small-view-mode-seg");
+  if (mxSmallViewModeSeg) {
+    syncMxSmallViewModeSeg(mxSmallViewMode, false);
+    mxSmallViewModeSeg.addEventListener("click", (ev) => {
+      const btn = ev.target.closest(".seg-btn");
+      if (!btn || btn.disabled) return;
+      const mode = btn.dataset.mode;
+      if (!MX_SMALL_VIEW_MODES.includes(mode) || mode === mxSmallViewMode) return;
+      mxSmallViewMode = mode;
+      try { localStorage.setItem("gameloc_mx_small_view_mode", mxSmallViewMode); } catch (_) {}
+      const smallDocs = (mxLastData && mxLastData.script_matrix && Array.isArray(mxLastData.script_matrix.small_docs)) ? mxLastData.script_matrix.small_docs : [];
+      const canSmallSingle = smallDocs.length > 0;
+      syncMxSmallViewModeSeg((mxSmallViewMode === "single" && !canSmallSingle) ? "all" : mxSmallViewMode, canSmallSingle);
+      loadMatrix();
+    });
+  }
+  const mxSmallDocSel = $("mx-small-doc-select");
+  if (mxSmallDocSel) mxSmallDocSel.addEventListener("change", loadMatrix);
+  const mxSmallDocPrev = $("btn-mx-small-doc-prev");
+  if (mxSmallDocPrev) mxSmallDocPrev.addEventListener("click", () => {
+    const sel = $("mx-small-doc-select");
+    if (sel && sel.selectedIndex > 0) {
+      sel.selectedIndex -= 1;
+      loadMatrix();
+    }
+  });
+  const mxSmallDocNext = $("btn-mx-small-doc-next");
+  if (mxSmallDocNext) mxSmallDocNext.addEventListener("click", () => {
+    const sel = $("mx-small-doc-select");
+    if (sel && sel.selectedIndex >= 0 && sel.selectedIndex < sel.options.length - 1) {
+      sel.selectedIndex += 1;
+      loadMatrix();
+    }
+  });
   let mxResizeTimer = null;
   window.addEventListener("resize", () => {
     if (!mxLastData) return;
     clearTimeout(mxResizeTimer);
     mxResizeTimer = setTimeout(() => { if (mxLastData) renderMatrix(mxLastData); }, 120);
   });
-  $("btn-chunk-re-main").addEventListener("click", () => retranslateActiveChunk(false));
-  $("btn-chunk-re-lead").addEventListener("click", () => retranslateActiveChunk(true));
+  $("btn-chunk-re-main").addEventListener("click", () => requestRetranslateActiveChunk(false));
+  $("btn-chunk-re-lead").addEventListener("click", () => requestRetranslateActiveChunk(true));
+  $("btn-retrans-cancel").addEventListener("click", () => closeModal("modal-retrans-confirm"));
+  $("btn-retrans-preserve").addEventListener("click", () => {
+    closeModal("modal-retrans-confirm");
+    executeRetranslateActiveChunk(mxPendingRetransUseLead, "preserve");
+  });
+  $("btn-retrans-overwrite").addEventListener("click", () => {
+    closeModal("modal-retrans-confirm");
+    executeRetranslateActiveChunk(mxPendingRetransUseLead, "overwrite");
+  });
+
+  $("btn-chunk-toggle-import").addEventListener("click", () => {
+    const panel = $("modal-chunk-import-panel");
+    if (!panel) return;
+    const isOpen = panel.style.display !== "none";
+    panel.style.display = isOpen ? "none" : "flex";
+  });
+  $("btn-chunk-close-import").addEventListener("click", () => {
+    const panel = $("modal-chunk-import-panel");
+    if (panel) panel.style.display = "none";
+  });
+  $("btn-chunk-copy-paired").addEventListener("click", () => {
+    const txt = (mxActiveChunkData && mxActiveChunkData.export_paired_text) || "";
+    if (!txt) return showToast("当前切片暂无可导出的对照文本");
+    copyTextSafe(txt, "已复制本块双语对照（原文 + 译文）");
+  });
+  $("btn-chunk-toggle-paired").addEventListener("click", () => {
+    const ta = $("ed-chunk-paired-preview");
+    if (!ta) return;
+    ta.value = (mxActiveChunkData && mxActiveChunkData.export_paired_text) || "";
+    ta.style.display = ta.style.display === "none" ? "block" : "none";
+  });
+  $("ed-chunk-import-raw").addEventListener("input", () => {
+    const applyBtn = $("btn-chunk-import-apply");
+    if (applyBtn) applyBtn.disabled = true;
+  });
+  $("btn-chunk-import-preview").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    const raw = ($("ed-chunk-import-raw").value || "").trim();
+    if (!ws || !mxActiveChunkKey) return;
+    if (!raw) return showToast("请先粘贴外部审阅后的文本");
+    const btn = $("btn-chunk-import-preview");
+    btn.disabled = true;
+    try {
+      const r = await callTool("app_flywheel_matrix", {
+        action: "import_chunk_text",
+        workspace: ws,
+        chunk_key: mxActiveChunkKey,
+        raw_text: raw,
+        dry_run: true
+      });
+      if (!r.ok) {
+        showToast("解析失败: " + (r.error || ""), 3500);
+        return;
+      }
+      renderImportDiffPreview(r);
+    } catch (e) {
+      showToast("解析失败: " + e.message, 3500);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("btn-chunk-import-apply").addEventListener("click", async () => {
+    const ws = $("inp-workspace").value.trim();
+    const raw = ($("ed-chunk-import-raw").value || "").trim();
+    if (!ws || !mxActiveChunkKey || !raw) return;
+    const btn = $("btn-chunk-import-apply");
+    btn.disabled = true;
+    try {
+      const r = await callTool("app_flywheel_matrix", {
+        action: "import_chunk_text",
+        workspace: ws,
+        chunk_key: mxActiveChunkKey,
+        raw_text: raw,
+        dry_run: false
+      });
+      if (!r.ok) {
+        showToast("导入失败: " + (r.error || ""), 3500);
+        return;
+      }
+      showToast("外部导入成功：应用 " + (r.applied || []).length + " 条" + ((r.reverted || []).length ? ("，还原 " + r.reverted.length + " 条") : ""), 3000);
+      await loadMatrix();
+      await openChunkModal(mxActiveChunkKey, false);
+    } catch (e) {
+      showToast("导入失败: " + e.message, 3500);
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   function openPilotEditorModal() {
     const pe = (dashboard && dashboard.workspace_info && dashboard.workspace_info.pilot_exemplar) || (mxLastData && mxLastData.pilot_exemplar);

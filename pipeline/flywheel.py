@@ -341,6 +341,8 @@ class FlywheelCheckpoint:
                         "model": "",
                         "error": "",
                         "translations": {},
+                        "manual_overrides": {},
+                        "manual_fixes": 0,
                         "updated_at": now,
                     }
             self._save_unlocked()
@@ -390,6 +392,174 @@ class FlywheelCheckpoint:
                 entry["updated_at"] = _now_iso()
                 self._save_unlocked()
 
+    @staticmethod
+    def _locked_manual_uids_unlocked(entry: Dict[str, Any]) -> set[str]:
+        mo = entry.get("manual_overrides")
+        if not isinstance(mo, dict):
+            return set()
+        return {
+            str(uid)
+            for uid, rec in mo.items()
+            if isinstance(rec, dict) and bool(rec.get("locked", True))
+        }
+
+    def get_locked_manual_uids(self, chunk_key: str) -> set[str]:
+        with self._lock:
+            entry = self.data["chunks"].get(chunk_key)
+            if not isinstance(entry, dict):
+                return set()
+            return self._locked_manual_uids_unlocked(entry)
+
+    def get_manual_overrides(self, chunk_key: str) -> Dict[str, Dict[str, Any]]:
+        with self._lock:
+            entry = self.data["chunks"].get(chunk_key)
+            if not isinstance(entry, dict):
+                return {}
+            mo = entry.get("manual_overrides")
+            if not isinstance(mo, dict):
+                return {}
+            return {str(k): dict(v) for k, v in mo.items() if isinstance(v, dict)}
+
+    def apply_manual_edits(
+        self,
+        chunk_key: str,
+        edits: Dict[str, str],
+        *,
+        source: str = "inline",
+    ) -> Dict[str, Any]:
+        """Atomically apply UID-level manual edits with lock protection and Stage-B flag convergence."""
+        src_val = source if source in ("inline", "external_import") else "inline"
+        with self._lock:
+            entry = self.data["chunks"].get(chunk_key)
+            if not isinstance(entry, dict):
+                raise KeyError(f"Chunk not found: {chunk_key}")
+            tr_map = entry.get("translations")
+            if not isinstance(tr_map, dict):
+                tr_map = {}
+                entry["translations"] = tr_map
+            mo = entry.get("manual_overrides")
+            if not isinstance(mo, dict):
+                mo = {}
+                entry["manual_overrides"] = mo
+
+            now = _now_iso()
+            applied: List[str] = []
+            reverted: List[str] = []
+            skipped: List[str] = []
+            cleared_flags: List[str] = []
+
+            pr_flags = entry.get("proofread_flags")
+            pr_flags_list = pr_flags if isinstance(pr_flags, list) else None
+
+            for raw_uid, raw_text in (edits or {}).items():
+                uid = str(raw_uid)
+                new_text = str(raw_text)
+                cur_text = str(tr_map.get(uid) or "")
+                if new_text == cur_text:
+                    skipped.append(uid)
+                    continue
+
+                existing_rec = mo.get(uid)
+                if isinstance(existing_rec, dict):
+                    orig_before = str(existing_rec.get("before") or "")
+                    if new_text == orig_before:
+                        del mo[uid]
+                        reverted.append(uid)
+                    else:
+                        existing_rec["after"] = new_text
+                        existing_rec["source"] = src_val
+                        existing_rec["locked"] = True
+                        existing_rec["updated_at"] = now
+                        applied.append(uid)
+                else:
+                    mo[uid] = {
+                        "before": cur_text,
+                        "after": new_text,
+                        "source": src_val,
+                        "locked": True,
+                        "updated_at": now,
+                    }
+                    applied.append(uid)
+
+                tr_map[uid] = new_text
+
+                if pr_flags_list is not None:
+                    before_len = len(pr_flags_list)
+                    pr_flags_list = [
+                        f for f in pr_flags_list
+                        if not (isinstance(f, dict) and str(f.get("uid") or "") == uid)
+                    ]
+                    if len(pr_flags_list) < before_len:
+                        cleared_flags.append(uid)
+
+            if pr_flags_list is not None:
+                entry["proofread_flags"] = pr_flags_list
+                if (
+                    cleared_flags
+                    and str(entry.get("proofread_status") or "").strip().lower() == "flagged"
+                    and not pr_flags_list
+                ):
+                    entry["proofread_status"] = "passed"
+
+            entry["manual_fixes"] = len(mo)
+            if applied or reverted or cleared_flags:
+                entry["updated_at"] = now
+                self._save_unlocked()
+
+            return {
+                "chunk_key": chunk_key,
+                "applied": applied,
+                "reverted": reverted,
+                "skipped": skipped,
+                "cleared_flags": cleared_flags,
+                "manual_fixes": len(mo),
+                "proofread_status": str(entry.get("proofread_status") or ""),
+            }
+
+    def revert_manual_edit(
+        self,
+        chunk_key: str,
+        uid: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Revert one UID (or all UIDs in the chunk when uid=None) back to pre-manual text."""
+        with self._lock:
+            entry = self.data["chunks"].get(chunk_key)
+            if not isinstance(entry, dict):
+                raise KeyError(f"Chunk not found: {chunk_key}")
+            tr_map = entry.get("translations")
+            if not isinstance(tr_map, dict):
+                tr_map = {}
+                entry["translations"] = tr_map
+            mo = entry.get("manual_overrides")
+            if not isinstance(mo, dict):
+                mo = {}
+                entry["manual_overrides"] = mo
+
+            reverted: List[str] = []
+            if uid is not None:
+                uid_s = str(uid)
+                rec = mo.get(uid_s)
+                if isinstance(rec, dict):
+                    tr_map[uid_s] = str(rec.get("before") or "")
+                    del mo[uid_s]
+                    reverted.append(uid_s)
+            else:
+                for k in list(mo.keys()):
+                    rec = mo.pop(k, None)
+                    if isinstance(rec, dict):
+                        tr_map[str(k)] = str(rec.get("before") or "")
+                        reverted.append(str(k))
+
+            entry["manual_fixes"] = len(mo)
+            if reverted:
+                entry["updated_at"] = _now_iso()
+                self._save_unlocked()
+            return {
+                "chunk_key": chunk_key,
+                "reverted": reverted,
+                "manual_fixes": len(mo),
+            }
+
     def mark_done(
         self,
         chunk_key: str,
@@ -399,6 +569,7 @@ class FlywheelCheckpoint:
         epoch_id: int,
         model: str = "",
         usage: Optional[Dict[str, int]] = None,
+        preserve_manual: bool = False,
     ) -> None:
         with self._lock:
             entry = self.data["chunks"].get(chunk_key)
@@ -409,7 +580,21 @@ class FlywheelCheckpoint:
                 entry["epoch_id"] = epoch_id
                 entry["model"] = model
                 entry["error"] = ""
-                entry["translations"] = dict(translations)
+                merged_tr = dict(translations)
+                if preserve_manual:
+                    mo = entry.get("manual_overrides")
+                    if isinstance(mo, dict):
+                        for m_uid, rec in mo.items():
+                            if isinstance(rec, dict) and bool(rec.get("locked", True)):
+                                merged_tr[str(m_uid)] = str(rec.get("after") or "")
+                        entry["manual_fixes"] = len(mo)
+                    else:
+                        entry["manual_overrides"] = {}
+                        entry["manual_fixes"] = 0
+                else:
+                    entry["manual_overrides"] = {}
+                    entry["manual_fixes"] = 0
+                entry["translations"] = merged_tr
                 # Fresh translation invalidates any prior proofread badge on this chunk
                 entry["proofread_status"] = ""
                 entry["proofread_fixes"] = 0
@@ -549,28 +734,57 @@ class FlywheelCheckpoint:
                 entry = self.data["chunks"].get(ck)
                 if not isinstance(entry, dict):
                     continue
+                locked_uids = self._locked_manual_uids_unlocked(entry)
                 st = str(item.get("status") or "").strip().lower()
                 if st == "flagged":
-                    entry["proofread_status"] = "flagged"
-                    entry["proofread_error"] = ""
-                    entry["proofread_flags"] = list(item.get("flagged_items") or [])
+                    raw_flags = list(item.get("flagged_items") or [])
+                    filtered_flags = [
+                        f for f in raw_flags
+                        if not (isinstance(f, dict) and str(f.get("uid") or "") in locked_uids)
+                    ]
+                    if filtered_flags:
+                        entry["proofread_status"] = "flagged"
+                        entry["proofread_error"] = ""
+                        entry["proofread_flags"] = filtered_flags
+                    else:
+                        entry["proofread_status"] = "passed"
+                        entry["proofread_error"] = ""
+                        entry["proofread_flags"] = []
                 elif st == "failed":
                     entry["proofread_status"] = "failed"
                     entry["proofread_error"] = str(item.get("error") or "")
                 elif st in ("passed", "fixed"):
-                    n_fixes = int(item.get("fixes") or 0)
+                    raw_changes = list(item.get("changes") or [])
+                    filtered_changes = [
+                        c for c in raw_changes
+                        if not (isinstance(c, dict) and str(c.get("uid") or "") in locked_uids)
+                    ]
+                    upd = item.get("updated_translations")
+                    filtered_upd = None
+                    skipped_upd = 0
+                    if isinstance(upd, dict) and upd:
+                        filtered_upd = {
+                            str(k): v for k, v in upd.items()
+                            if str(k) not in locked_uids
+                        }
+                        skipped_upd = len(upd) - len(filtered_upd)
+                    if raw_changes:
+                        n_fixes = len(filtered_changes)
+                    elif skipped_upd > 0:
+                        n_fixes = max(0, int(item.get("fixes") or 0) - skipped_upd)
+                    else:
+                        n_fixes = int(item.get("fixes") or 0)
                     entry["proofread_status"] = "fixed" if n_fixes > 0 else "passed"
                     entry["proofread_fixes"] = n_fixes
                     entry["proofread_error"] = ""
-                    entry["proofread_changes"] = list(item.get("changes") or [])
+                    entry["proofread_changes"] = filtered_changes
                     entry["proofread_flags"] = []
-                    upd = item.get("updated_translations")
-                    if isinstance(upd, dict) and upd:
+                    if filtered_upd:
                         tr_map = entry.get("translations")
                         if not isinstance(tr_map, dict):
                             tr_map = {}
                             entry["translations"] = tr_map
-                        tr_map.update(upd)
+                        tr_map.update(filtered_upd)
                 else:
                     continue
                 entry["updated_at"] = now
@@ -589,9 +803,20 @@ class FlywheelCheckpoint:
         with self._lock:
             entry = self.data["chunks"].get(chunk_key)
             if isinstance(entry, dict):
-                entry["proofread_status"] = "flagged"
-                entry["proofread_error"] = ""
-                entry["proofread_flags"] = list(flagged_items or [])
+                locked_uids = self._locked_manual_uids_unlocked(entry)
+                raw_flags = list(flagged_items or [])
+                filtered_flags = [
+                    f for f in raw_flags
+                    if not (isinstance(f, dict) and str(f.get("uid") or "") in locked_uids)
+                ]
+                if filtered_flags:
+                    entry["proofread_status"] = "flagged"
+                    entry["proofread_error"] = ""
+                    entry["proofread_flags"] = filtered_flags
+                else:
+                    entry["proofread_status"] = "passed"
+                    entry["proofread_error"] = ""
+                    entry["proofread_flags"] = []
                 entry["updated_at"] = _now_iso()
                 self._save_unlocked()
 
@@ -606,18 +831,37 @@ class FlywheelCheckpoint:
         with self._lock:
             entry = self.data["chunks"].get(chunk_key)
             if isinstance(entry, dict):
-                n_fixes = int(fixes or 0)
+                locked_uids = self._locked_manual_uids_unlocked(entry)
+                raw_changes = list(changes or [])
+                filtered_changes = [
+                    c for c in raw_changes
+                    if not (isinstance(c, dict) and str(c.get("uid") or "") in locked_uids)
+                ]
+                filtered_upd = None
+                skipped_upd = 0
+                if isinstance(updated_translations, dict) and updated_translations:
+                    filtered_upd = {
+                        str(k): v for k, v in updated_translations.items()
+                        if str(k) not in locked_uids
+                    }
+                    skipped_upd = len(updated_translations) - len(filtered_upd)
+                if raw_changes:
+                    n_fixes = len(filtered_changes)
+                elif skipped_upd > 0:
+                    n_fixes = max(0, int(fixes or 0) - skipped_upd)
+                else:
+                    n_fixes = int(fixes or 0)
                 entry["proofread_status"] = "fixed" if n_fixes > 0 else "passed"
                 entry["proofread_fixes"] = n_fixes
                 entry["proofread_error"] = ""
-                entry["proofread_changes"] = list(changes or [])
+                entry["proofread_changes"] = filtered_changes
                 entry["proofread_flags"] = []
-                if isinstance(updated_translations, dict) and updated_translations:
+                if filtered_upd:
                     tr_map = entry.get("translations")
                     if not isinstance(tr_map, dict):
                         tr_map = {}
                         entry["translations"] = tr_map
-                    tr_map.update(updated_translations)
+                    tr_map.update(filtered_upd)
                 entry["updated_at"] = _now_iso()
                 self._save_unlocked()
 
@@ -1474,6 +1718,7 @@ class FlywheelExecutor:
                         epoch_id=batch.batch_id,
                         model=used_model,
                         usage=turn_usage,
+                        preserve_manual=True,
                     )
                     # Pure append to Layer 2 epoch_history (never mutate prior turns)
                     epoch_history.append({"role": "user", "content": user_content})

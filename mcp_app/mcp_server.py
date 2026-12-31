@@ -21,6 +21,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -36,7 +37,7 @@ from adapters.rpg.rpgmaker_rgss import (  # noqa: E402
     patch_rgss3_workspace_font,
     resolve_rpg_font_chain,
 )
-from core.bin_locator import inspect_all_tools  # noqa: E402
+from core.bin_locator import BIN_ROOT, inspect_all_tools, locate_tool  # noqa: E402
 from core.deployer import delete_backup, deploy_patch, list_backups, rollback_patch  # noqa: E402
 from core.glossary import (  # noqa: E402
     batch_upsert_workspace_glossary,
@@ -170,6 +171,7 @@ class GameLocMcpServer:
         self._bg_jobs: Dict[str, Dict[str, Any]] = {}
         self._bg_pause_events: Dict[str, threading.Event] = {}
         self._inject_jobs: Dict[str, Dict[str, Any]] = {}
+        self._guide_jobs: Dict[str, Dict[str, Any]] = {}
 
     def _get_html_path(self) -> Path:
         override = os.environ.get("GAMELOC_APP_HTML", "").strip()
@@ -517,13 +519,23 @@ class GameLocMcpServer:
         backups: List[Dict[str, Any]] = []
         bg_job: Optional[Dict[str, Any]] = None
         matrix_counts: Optional[Dict[str, int]] = None
+        ws_load_error: Optional[str] = None
 
         if ws_str:
             ws = GameWorkspace(ws_str)
             if ws.exists():
-                ws_info = get_workspace_overview(ws)
-                backups = list_backups(ws)
-                matrix_counts = self._summarize_matrix_counts(ws)
+                try:
+                    ws_info = get_workspace_overview(ws)
+                    backups = list_backups(ws)
+                    matrix_counts = self._summarize_matrix_counts(ws)
+                except Exception as exc:
+                    ws_info = None
+                    matrix_counts = None
+                    ws_load_error = str(exc)
+                    try:
+                        backups = list_backups(ws)
+                    except Exception:
+                        backups = []
                 with self._bg_lock:
                     bg_job = self._bg_jobs.get(os.path.normcase(str(ws.root)))
                 if bg_job is None and isinstance(ws_info, dict) and isinstance(ws_info.get("pipeline_state"), dict):
@@ -556,6 +568,7 @@ class GameLocMcpServer:
             "ui_prefs": self._resolve_ui_prefs(prefs, ws_str),
             "has_workspace": ws_info is not None,
             "workspace_info": ws_info,
+            "workspace_load_error": ws_load_error,
             "backups": backups,
             "bg_job": bg_job,
             "matrix_counts": matrix_counts,
@@ -628,6 +641,8 @@ class GameLocMcpServer:
             return self.tool_app_run_pipeline_b({**args, "background": False})
         if action == "proofread":
             return self.tool_app_run_proofread({**args, "background": False})
+        if action == "launch_krkrextract":
+            return self.tool_gameloc_launch_krkrextract(args)
         return _tool_result(
             f"未知 action：{action}。支持：detect/extract/validate/inject/status/tools/glossary/pipeline_b/proofread/deploy/rollback",
             {"ok": False, "error": f"Unknown action: {action}"},
@@ -789,7 +804,19 @@ class GameLocMcpServer:
         )
 
         clean_ctx = ws.prepare_reextract(clean_mode=clean_mode)
-        docs = adapter.extract(game_dir, ws, options=opts)
+        try:
+            docs = adapter.extract(game_dir, ws, options=opts)
+        except Exception:
+            # If extract failed after extract_only/full_reset already wiped 02_extracted/maps/,
+            # remove the stale manifest.json so future dashboard refreshes never crash on missing maps.
+            if clean_mode in ("extract_only", "full_reset") and ws.manifest_path.is_file():
+                try:
+                    has_maps = ws.maps_dir.is_dir() and any(ws.maps_dir.glob("*.map.json"))
+                    if not has_maps:
+                        ws.manifest_path.unlink()
+                except OSError:
+                    pass
+            raise
         cleanup_summary = ws.reconcile_reextract(clean_ctx)
 
         if clean_mode == "full_reset" or cleanup_summary.get("adapter_changed"):
@@ -1026,6 +1053,8 @@ class GameLocMcpServer:
         background = bool(args.get("background", False))
         output_name = args.get("output_name") or None
         inject_extra: Dict[str, Any] = {"partial": partial}
+        if args.get("font_name"):
+            inject_extra["font_name"] = str(args.get("font_name")).strip()
         if manifest.adapter_name in ("rpgmaker_rgss3", "rpgmaker_mv_mz", "artemis_pfs"):
             if "rpg_font_enable" in args:
                 inject_extra["rpg_font_enable"] = bool(args.get("rpg_font_enable"))
@@ -1507,7 +1536,7 @@ class GameLocMcpServer:
                     "raw_archive_path": str(raw_p) if raw_p is not None else raw_path_str,
                 },
             )
-        if action == "auto_extract":
+        if action in ("auto_extract", "auto_extract_start"):
             ws_str = self._resolve_workspace_str(args.get("workspace"))
             if not ws_str:
                 return _tool_result("未指定工作区", {"ok": False, "error": "未指定工作区"}, is_error=True)
@@ -1518,60 +1547,62 @@ class GameLocMcpServer:
                 return _tool_result(disabled_err, {"ok": False, "error": disabled_err}, is_error=True)
             lead_cfg = self.store.get_api_profile(lead_id)
             if lead_cfg is None or not lead_cfg.is_ready:
-                return _tool_result("请先在「API 与工具」中配置领航模型或主力模型。", {"ok": False, "error": "未配置可用模型"}, is_error=True)
+                err_msg = self._format_api_not_ready_error("领航模型", lead_cfg)
+                return _tool_result(err_msg, {"ok": False, "error": err_msg}, is_error=True)
             global_ids = args.get("global_guide_ids")
             global_text = self.store.compose_style_guide(global_guide_ids=global_ids, work_guide_id=None)
-            draft = extract_work_style_guide(
-                ws,
-                make_api_translator(lead_cfg),
-                global_guide_text=global_text,
-                target_lang=str(args.get("target_lang") or "简体中文"),
-            )
-            mf = ws.load_manifest()
+            target_lang = str(args.get("target_lang") or "简体中文")
 
-            # 1. Archive untouched Lead raw response to workspace 02_extracted/lead_guide_raw.md
-            ws.extracted_dir.mkdir(parents=True, exist_ok=True)
-            raw_archive = ws.extracted_dir / "lead_guide_raw.md"
-            raw_archive.write_text(draft.strip() + "\n", encoding="utf-8")
+            def _execute_extract() -> Tuple[str, Dict[str, Any]]:
+                draft = extract_work_style_guide(
+                    ws,
+                    make_api_translator(lead_cfg),
+                    global_guide_text=global_text,
+                    target_lang=target_lang,
+                )
+                mf = ws.load_manifest()
 
-            # 2. Extract bilingual Markdown tables & apply Plan A precision split
-            clean_content, parsed_terms = extract_markdown_glossary_tables(draft)
-            split_res = split_and_apply_plan_a_glossary(ws, parsed_terms)
+                # 1. Archive untouched Lead raw response to workspace 02_extracted/lead_guide_raw.md
+                ws.extracted_dir.mkdir(parents=True, exist_ok=True)
+                raw_archive = ws.extracted_dir / "lead_guide_raw.md"
+                raw_archive.write_text(draft.strip() + "\n", encoding="utf-8")
 
-            proj_label = (
-                str(mf.project_name or "").strip()
-                or str((mf.adapter_meta or {}).get("game_title") or "").strip()
-                or (Path(mf.game_dir).name if mf.game_dir else "")
-                or ws.root.name
-            )
-            gid = f"work_{proj_label}"
-            existing_w = next(
-                (w for w in self.store.list_guides().get("work_guides", []) if str(w.get("id")) == gid),
-                None,
-            )
-            existing_gl = normalize_glossary_entries((existing_w or {}).get("glossary") or [])
-            merged_gl = normalize_glossary_entries(existing_gl + split_res["guide_entries"])
+                # 2. Extract bilingual Markdown tables & apply Plan A precision split
+                clean_content, parsed_terms = extract_markdown_glossary_tables(draft)
+                split_res = split_and_apply_plan_a_glossary(ws, parsed_terms)
 
-            saved = self.store.upsert_guide(
-                {
-                    "id": gid,
-                    "name": f"{proj_label}（领航自动提炼）",
-                    "scope": "work",
-                    "workspace": str(ws.root),
-                    "content": clean_content,
-                    "glossary": merged_gl,
-                    "raw_archive_path": str(raw_archive),
-                }
-            )
-            msg = (
-                f"领航提炼完成：{saved['name']}（方案 A 分流：回填数据库 {split_res['db_updated']} 条，"
-                f"保留既有库译 {split_res.get('db_kept_existing', 0)} 条，"
-                f"过滤低价值词 {split_res.get('filtered_out', 0)} 条，"
-                f"写入角色表 {split_res['guide_count']} 条；原始返回已留档至 {raw_archive.name}）"
-            )
-            return _tool_result(
-                msg,
-                {
+                proj_label = (
+                    str(mf.project_name or "").strip()
+                    or str((mf.adapter_meta or {}).get("game_title") or "").strip()
+                    or (Path(mf.game_dir).name if mf.game_dir else "")
+                    or ws.root.name
+                )
+                gid = f"work_{proj_label}"
+                existing_w = next(
+                    (w for w in self.store.list_guides().get("work_guides", []) if str(w.get("id")) == gid),
+                    None,
+                )
+                existing_gl = normalize_glossary_entries((existing_w or {}).get("glossary") or [])
+                merged_gl = normalize_glossary_entries(existing_gl + split_res["guide_entries"])
+
+                saved = self.store.upsert_guide(
+                    {
+                        "id": gid,
+                        "name": f"{proj_label}（领航自动提炼）",
+                        "scope": "work",
+                        "workspace": str(ws.root),
+                        "content": clean_content,
+                        "glossary": merged_gl,
+                        "raw_archive_path": str(raw_archive),
+                    }
+                )
+                msg = (
+                    f"领航提炼完成：{saved['name']}（方案 A 分流：回填数据库 {split_res['db_updated']} 条，"
+                    f"保留既有库译 {split_res.get('db_kept_existing', 0)} 条，"
+                    f"过滤低价值词 {split_res.get('filtered_out', 0)} 条，"
+                    f"写入角色表 {split_res['guide_count']} 条；原始返回已留档至 {raw_archive.name}）"
+                )
+                payload = {
                     "ok": True,
                     "guide": saved,
                     "style_guides": self.store.list_guides(),
@@ -1583,7 +1614,87 @@ class GameLocMcpServer:
                         "guide_count": split_res["guide_count"],
                         "raw_archive_path": str(raw_archive),
                     },
-                },
+                }
+                return msg, payload
+
+            if action == "auto_extract" and not bool(args.get("async_mode", False)):
+                msg, payload = _execute_extract()
+                return _tool_result(msg, payload)
+
+            ws_key = os.path.normcase(str(ws.root))
+            with self._bg_lock:
+                cur = self._guide_jobs.get(ws_key)
+                if cur and cur.get("status") == "running":
+                    elapsed = round(time.time() - float(cur.get("started_at") or time.time()), 1)
+                    snap = dict(cur, elapsed_sec=elapsed)
+                    return _tool_result(
+                        f"领航提炼正在后台运行中（已耗时 {elapsed}s）",
+                        {"ok": True, "status": "running", "job": snap},
+                    )
+                model_label = str(lead_cfg.name or lead_cfg.model or lead_cfg.profile_id)
+                job: Dict[str, Any] = {
+                    "status": "running",
+                    "started_at": time.time(),
+                    "elapsed_sec": 0.0,
+                    "model": model_label,
+                    "timeout_sec": float(lead_cfg.timeout_sec or 120.0),
+                    "message": f"正在调用 {model_label} 提炼作品规范…",
+                    "result": None,
+                    "error": None,
+                }
+                self._guide_jobs[ws_key] = job
+
+            def _worker() -> None:
+                try:
+                    msg, payload = _execute_extract()
+                    with self._bg_lock:
+                        j = self._guide_jobs.get(ws_key)
+                        if j is not None:
+                            j["status"] = "done"
+                            j["elapsed_sec"] = round(time.time() - float(j.get("started_at") or time.time()), 1)
+                            j["message"] = msg
+                            j["result"] = payload
+                except Exception as exc:
+                    with self._bg_lock:
+                        j = self._guide_jobs.get(ws_key)
+                        if j is not None:
+                            j["status"] = "error"
+                            j["elapsed_sec"] = round(time.time() - float(j.get("started_at") or time.time()), 1)
+                            j["error"] = str(exc)
+                            j["message"] = f"提炼失败：{exc}"
+
+            threading.Thread(target=_worker, name=f"gameloc-guide-{ws.root.name}", daemon=True).start()
+            return _tool_result(
+                f"已启动后台领航提炼任务（模型：{job['model']}，超时上限：{int(job['timeout_sec'])}s）",
+                {"ok": True, "status": "running", "job": dict(job)},
+            )
+        if action == "auto_extract_status":
+            ws_str = self._resolve_workspace_str(args.get("workspace"))
+            if not ws_str:
+                return _tool_result("未指定工作区", {"ok": False, "error": "未指定工作区"}, is_error=True)
+            ws_key = os.path.normcase(str(GameWorkspace(ws_str).root))
+            with self._bg_lock:
+                cur = self._guide_jobs.get(ws_key)
+                if not cur:
+                    return _tool_result("当前无提炼任务", {"ok": True, "status": "idle", "job": None})
+                snap = dict(cur)
+                if snap.get("status") == "running":
+                    snap["elapsed_sec"] = round(time.time() - float(snap.get("started_at") or time.time()), 1)
+            status = str(snap.get("status") or "idle")
+            if status == "done" and isinstance(snap.get("result"), dict):
+                out = dict(snap["result"])
+                out["status"] = "done"
+                out["elapsed_sec"] = snap.get("elapsed_sec", 0.0)
+                return _tool_result(str(snap.get("message") or "领航提炼完成"), out)
+            if status == "error":
+                err = str(snap.get("error") or "未知错误")
+                return _tool_result(
+                    f"提炼失败：{err}",
+                    {"ok": False, "status": "error", "error": err, "elapsed_sec": snap.get("elapsed_sec", 0.0)},
+                )
+            return _tool_result(
+                str(snap.get("message") or "正在提炼作品规范…"),
+                {"ok": True, "status": "running", "job": snap},
             )
         if action == "save_ui_prefs":
             ws_str = self._resolve_workspace_str(args.get("workspace"))
@@ -1763,6 +1874,21 @@ class GameLocMcpServer:
     # Mode B Pipeline & Proofread Execution
     # ------------------------------------------------------------------
 
+    def _format_api_not_ready_error(self, role_label: str, cfg: Optional[Any]) -> str:
+        if cfg is None:
+            return f"请先在「API 与工具」中配置并选择{role_label} API。"
+        missing: List[str] = []
+        if not str(getattr(cfg, "api_key", "") or "").strip():
+            missing.append("API Key")
+        if not str(getattr(cfg, "base_url", "") or "").strip():
+            missing.append("Base URL")
+        if not str(getattr(cfg, "model", "") or "").strip():
+            missing.append("模型名称")
+        label = str(getattr(cfg, "name", "") or getattr(cfg, "model", "") or getattr(cfg, "profile_id", "") or role_label)
+        if missing:
+            return f"{role_label}「{label}」缺少 {' / '.join(missing)}，请前往「API 与工具」补填后重试（或切换其他已配置节点）。"
+        return f"请先在「API 与工具」中配置并选择{role_label} API。"
+
     def _find_disabled_api_error(self, checks: List[Tuple[str, Optional[str]]]) -> Optional[str]:
         disabled_items: List[str] = []
         seen = set()
@@ -1803,9 +1929,10 @@ class GameLocMcpServer:
             return _tool_result(disabled_err, {"ok": False, "error": disabled_err}, is_error=True)
         main_cfg = self.store.get_api_profile(main_id)
         if main_cfg is None or not main_cfg.is_ready:
+            err_msg = self._format_api_not_ready_error("主力模型", main_cfg)
             return _tool_result(
-                "请先在「API 与工具」中配置并选择主力模型 API。",
-                {"ok": False, "error": "主力模型 API 未配置"},
+                err_msg,
+                {"ok": False, "error": err_msg},
                 is_error=True,
             )
         lead_cfg = self.store.get_api_profile(lead_id) if lead_id else None
@@ -2105,6 +2232,8 @@ class GameLocMcpServer:
                 pr_st = str(c.get("proofread_status") or "").strip().lower()
                 if pr_st not in ("checking", "flagged", "reviewing", "passed", "fixed", "failed"):
                     pr_st = ""
+                mo = c.get("manual_overrides")
+                m_fixes = len(mo) if isinstance(mo, dict) else int(c.get("manual_fixes") or 0)
                 return {
                     "chunk_key": ck,
                     "doc_id": str(c.get("doc_id") or ""),
@@ -2117,6 +2246,7 @@ class GameLocMcpServer:
                     "proofread_status": pr_st,
                     "proofread_fixes": int(c.get("proofread_fixes") or 0),
                     "proofread_error": str(c.get("proofread_error") or ""),
+                    "manual_fixes": m_fixes,
                     "lane_id": int(c.get("lane_id") or 0),
                     "epoch_id": int(c.get("epoch_id") or 0),
                     "char_count": c_chars,
@@ -2133,6 +2263,7 @@ class GameLocMcpServer:
                     "done": 0,
                     "pilot": 0,
                     "abnormal": 0,
+                    "manual": 0,
                     "pr_checking": 0,
                     "pr_flagged": 0,
                     "pr_reviewing": 0,
@@ -2143,6 +2274,8 @@ class GameLocMcpServer:
                 }
                 for item in lst:
                     cnt[item["status"]] += 1
+                    if int(item.get("manual_fixes") or 0) > 0:
+                        cnt["manual"] += 1
                     pr_st = item.get("proofread_status") or ""
                     if pr_st == "checking":
                         cnt["pr_checking"] += 1
@@ -2159,6 +2292,13 @@ class GameLocMcpServer:
                     cnt["total"] += 1
                 return cnt
 
+            def _filter_pool_items(items: List[Dict[str, Any]], only_abn: bool, only_man: bool) -> List[Dict[str, Any]]:
+                if only_man:
+                    return [x for x in items if int(x.get("manual_fixes") or 0) > 0]
+                if only_abn:
+                    return [x for x in items if x["status"] == "abnormal" or x["proofread_status"] == "failed"]
+                return items
+
             # 1) Database unified matrix (all DB chunks in one flat list, sorted by canonical DB priority)
             db_raw = [_compact_chunk(c) for c in raw_chunks if str(c.get("doc_kind") or "") == "database"]
             db_raw.sort(
@@ -2171,7 +2311,8 @@ class GameLocMcpServer:
             )
             db_counts = _count_chunks(db_raw)
             db_only_abnormal = bool(args.get("db_only_abnormal", False))
-            db_items = [x for x in db_raw if (not db_only_abnormal or x["status"] == "abnormal" or x["proofread_status"] == "failed")]
+            db_only_manual = bool(args.get("db_only_manual", False))
+            db_items = _filter_pool_items(db_raw, db_only_abnormal, db_only_manual)
 
             # 2) Scripts dual-pool matrices: Large Story Pool & Small Fragment Pool
             sc_raw = [_compact_chunk(c) for c in raw_chunks if str(c.get("doc_kind") or "") != "database"]
@@ -2208,10 +2349,14 @@ class GameLocMcpServer:
 
             sc_by_doc, sc_docs_summary = _summarize_docs(sc_raw)
             large_by_doc, large_docs_summary = _summarize_docs(sc_large_raw)
+            small_by_doc, small_docs_summary = _summarize_docs(sc_small_raw)
 
             show_all = bool(args.get("show_all", False))
             only_abnormal = bool(args.get("only_abnormal", False))
+            only_manual = bool(args.get("only_manual", False))
+            small_show_all = bool(args.get("small_show_all", True))
             small_only_abnormal = bool(args.get("small_only_abnormal", False))
+            small_only_manual = bool(args.get("small_only_manual", False))
             req_doc_id = str(args.get("doc_id") or "").strip()
             selected_doc_id = ""
             if not show_all:
@@ -2224,19 +2369,34 @@ class GameLocMcpServer:
                 elif sc_docs_summary:
                     selected_doc_id = sc_docs_summary[0]["doc_id"]
 
+            req_small_doc_id = str(args.get("small_doc_id") or "").strip()
+            small_selected_doc_id = ""
+            if not small_show_all:
+                if req_small_doc_id and req_small_doc_id in small_by_doc:
+                    small_selected_doc_id = req_small_doc_id
+                elif small_docs_summary:
+                    small_selected_doc_id = small_docs_summary[0]["doc_id"]
+
             sc_filtered = sc_raw if show_all else [x for x in sc_raw if x["doc_id"] == selected_doc_id]
             sc_filtered.sort(key=lambda x: (x["doc_id"], x["chunk_index"]))
             sc_counts = _count_chunks(sc_filtered)
-            sc_items = [x for x in sc_filtered if (not only_abnormal or x["status"] == "abnormal" or x["proofread_status"] == "failed")]
+            sc_items = _filter_pool_items(sc_filtered, only_abnormal, only_manual)
 
             large_filtered = sc_large_raw if show_all else [x for x in sc_large_raw if x["doc_id"] == selected_doc_id]
             large_filtered.sort(key=lambda x: (x["doc_id"], x["chunk_index"]))
             large_counts = _count_chunks(large_filtered)
             large_all_counts = _count_chunks(sc_large_raw)
-            large_items = [x for x in large_filtered if (not only_abnormal or x["status"] == "abnormal" or x["proofread_status"] == "failed")]
+            large_items = _filter_pool_items(large_filtered, only_abnormal, only_manual)
 
-            small_counts = _count_chunks(sc_small_raw)
-            small_items = [x for x in sc_small_raw if (not small_only_abnormal or x["status"] == "abnormal" or x["proofread_status"] == "failed")]
+            small_all_counts = _count_chunks(sc_small_raw)
+            small_filtered = (
+                sc_small_raw
+                if small_show_all
+                else [x for x in sc_small_raw if x["doc_id"] == small_selected_doc_id]
+            )
+            small_filtered.sort(key=lambda x: (x["doc_id"], x["chunk_index"]))
+            small_counts = _count_chunks(small_filtered)
+            small_items = _filter_pool_items(small_filtered, small_only_abnormal, small_only_manual)
 
             # 2b) Large Story Pool Split View (Left: primary long doc like CommonEvents; Right: all other large maps flattened)
             large_split: Dict[str, Any] = {"enabled": False}
@@ -2251,10 +2411,7 @@ class GameLocMcpServer:
                     primary_raw = [x for x in sc_large_raw if x["doc_id"] == primary_id]
                     primary_raw.sort(key=lambda x: x["chunk_index"])
                     primary_counts = _count_chunks(primary_raw)
-                    primary_items = [
-                        x for x in primary_raw
-                        if (not only_abnormal or x["status"] == "abnormal" or x["proofread_status"] == "failed")
-                    ]
+                    primary_items = _filter_pool_items(primary_raw, only_abnormal, only_manual)
 
                     maps_raw = [x for x in sc_large_raw if x["doc_id"] != primary_id]
                     maps_raw.sort(key=lambda x: (x["doc_id"], x["chunk_index"]))
@@ -2262,12 +2419,10 @@ class GameLocMcpServer:
                     req_maps_doc = str(args.get("maps_doc_id") or "").strip()
                     maps_selected_doc = req_maps_doc if req_maps_doc in maps_by_doc else ""
                     maps_only_abn = bool(args.get("maps_only_abnormal", False))
+                    maps_only_man = bool(args.get("maps_only_manual", False))
                     maps_filtered = [x for x in maps_raw if (not maps_selected_doc or x["doc_id"] == maps_selected_doc)]
                     maps_counts = _count_chunks(maps_filtered)
-                    maps_items = [
-                        x for x in maps_filtered
-                        if (not maps_only_abn or x["status"] == "abnormal" or x["proofread_status"] == "failed")
-                    ]
+                    maps_items = _filter_pool_items(maps_filtered, maps_only_abn, maps_only_man)
                     large_split = {
                         "enabled": True,
                         "primary_doc_id": primary_id,
@@ -2362,6 +2517,9 @@ class GameLocMcpServer:
                         "large_all_counts": large_all_counts,
                         "large_chunks": large_items,
                         "large_split": large_split,
+                        "small_docs": small_docs_summary,
+                        "small_selected_doc_id": small_selected_doc_id,
+                        "small_all_counts": small_all_counts,
                         "small_counts": small_counts,
                         "small_chunks": small_items,
                     },
@@ -2375,6 +2533,32 @@ class GameLocMcpServer:
                 },
             )
 
+        def _flush_doc_translations_if_ready(cp_obj: FlywheelCheckpoint, doc_obj: Optional[DocumentIR], extra_tr: Optional[Dict[str, str]] = None) -> bool:
+            if doc_obj is None:
+                return False
+            merged = cp_obj.get_doc_translations(doc_obj.doc_id)
+            if extra_tr:
+                merged.update(extra_tr)
+            if len(merged) >= len(doc_obj.units):
+                _write_document_units(ws, doc_obj, merged)
+                return True
+            t_path = ws.translated_path(doc_obj)
+            if t_path.is_file() and merged:
+                from core.ir_codec import extract_unit_text as _eut, parse_anchored_text as _pat
+                parsed = _pat(t_path.read_text(encoding="utf-8"))
+                disk_map: Dict[str, str] = {}
+                for u in doc_obj.units:
+                    raw_b = parsed.entries.get(u.uid)
+                    disk_map[u.uid] = (
+                        _eut(raw_b, bool(u.speaker), u.field_name)
+                        if raw_b is not None
+                        else u.source
+                    )
+                disk_map.update(merged)
+                _write_document_units(ws, doc_obj, disk_map)
+                return True
+            return False
+
         if action == "get_chunk":
             chunk_key = str(args.get("chunk_key") or "").strip()
             cp = FlywheelCheckpoint.load(ws)
@@ -2384,20 +2568,63 @@ class GameLocMcpServer:
             doc_id = str(entry.get("doc_id") or "")
             uids = list(entry.get("uids") or [])
             translations = entry.get("translations") if isinstance(entry.get("translations"), dict) else {}
+            manual_overrides = entry.get("manual_overrides") if isinstance(entry.get("manual_overrides"), dict) else {}
             doc = next((d for d in ws.load_all_document_maps() if d.doc_id == doc_id), None)
             unit_by_id = {u.uid: u for u in doc.units} if doc else {}
-            pairs: List[Dict[str, str]] = []
+
+            manual_changes: List[Dict[str, Any]] = []
+            seen_mo: set = set()
+            for uid in uids:
+                rec = manual_overrides.get(uid)
+                if isinstance(rec, dict):
+                    seen_mo.add(uid)
+                    manual_changes.append(
+                        {
+                            "uid": uid,
+                            "before": str(rec.get("before") or ""),
+                            "after": str(rec.get("after") or ""),
+                            "source": str(rec.get("source") or "inline"),
+                            "locked": bool(rec.get("locked", True)),
+                            "updated_at": str(rec.get("updated_at") or ""),
+                        }
+                    )
+            for uid, rec in manual_overrides.items():
+                if uid not in seen_mo and isinstance(rec, dict):
+                    manual_changes.append(
+                        {
+                            "uid": str(uid),
+                            "before": str(rec.get("before") or ""),
+                            "after": str(rec.get("after") or ""),
+                            "source": str(rec.get("source") or "inline"),
+                            "locked": bool(rec.get("locked", True)),
+                            "updated_at": str(rec.get("updated_at") or ""),
+                        }
+                    )
+
+            pairs: List[Dict[str, Any]] = []
+            export_lines: List[str] = []
             for uid in uids:
                 u = unit_by_id.get(uid)
+                src_txt = u.source if u else ""
+                tgt_txt = str(translations.get(uid) or "")
+                spk = (u.speaker or "") if u else ""
+                fld = (u.field_name or "") if u else ""
+                mo_rec = manual_overrides.get(uid)
+                is_manual = isinstance(mo_rec, dict)
                 pairs.append(
                     {
                         "uid": uid,
-                        "speaker": (u.speaker or "") if u else "",
-                        "field_name": (u.field_name or "") if u else "",
-                        "source": u.source if u else "",
-                        "target": str(translations.get(uid) or ""),
+                        "speaker": spk,
+                        "field_name": fld,
+                        "source": src_txt,
+                        "target": tgt_txt,
+                        "manual_edited": is_manual,
+                        "manual_before": str(mo_rec.get("before") or "") if is_manual else "",
                     }
                 )
+                spk_tag = f"【{spk}】" if spk else (f"[{fld}] " if fld else "")
+                export_lines.append(f"原文：[#{uid}] {spk_tag}{src_txt}\n译文：[#{uid}] {spk_tag}{tgt_txt}")
+
             return _tool_result(
                 f"chunk {chunk_key}",
                 {
@@ -2413,6 +2640,9 @@ class GameLocMcpServer:
                         "proofread_fixes": int(entry.get("proofread_fixes") or 0),
                         "proofread_error": str(entry.get("proofread_error") or ""),
                         "proofread_changes": list(entry.get("proofread_changes") or []),
+                        "manual_fixes": len(manual_changes),
+                        "manual_changes": manual_changes,
+                        "export_paired_text": "\n\n".join(export_lines),
                         "lane_id": int(entry.get("lane_id") or 0),
                         "epoch_id": int(entry.get("epoch_id") or 0),
                         "model": str(entry.get("model") or ""),
@@ -2421,6 +2651,169 @@ class GameLocMcpServer:
                     },
                     "pairs": pairs,
                 },
+            )
+
+        if action == "save_manual_edit":
+            chunk_key = str(args.get("chunk_key") or "").strip()
+            cp = FlywheelCheckpoint.load(ws)
+            entry = cp.data.get("chunks", {}).get(chunk_key)
+            if not isinstance(entry, dict):
+                return _tool_result(f"未找到切片：{chunk_key}", {"ok": False, "error": f"未找到切片：{chunk_key}"}, is_error=True)
+
+            edits_map: Dict[str, str] = {}
+            raw_edits = args.get("edits")
+            if isinstance(raw_edits, dict) and raw_edits:
+                for k, v in raw_edits.items():
+                    edits_map[str(k)] = str(v if v is not None else "")
+            elif args.get("uid") is not None:
+                uid_val = str(args.get("uid") or "").strip()
+                if uid_val:
+                    edits_map[uid_val] = str(args.get("target") if args.get("target") is not None else "")
+            if not edits_map:
+                return _tool_result("未提供待保存的修改内容", {"ok": False, "error": "未提供待保存的修改内容"}, is_error=True)
+
+            valid_uids = {str(u) for u in (entry.get("uids") or [])}
+            edits_map = {k: v for k, v in edits_map.items() if k in valid_uids}
+            if not edits_map:
+                return _tool_result("待保存的 UID 不属于当前切片", {"ok": False, "error": "待保存的 UID 不属于当前切片"}, is_error=True)
+
+            src_tag = str(args.get("source") or "inline").strip() or "inline"
+            res = cp.apply_manual_edits(chunk_key, edits_map, source=src_tag)
+            doc_id = str(entry.get("doc_id") or "")
+            doc = next((d for d in ws.load_all_document_maps() if d.doc_id == doc_id), None)
+            flushed = _flush_doc_translations_if_ready(cp, doc, cp.get_chunk_translations(chunk_key))
+            return _tool_result(
+                f"已保存手工修改：{chunk_key}（应用 {len(res['applied'])} 条，还原 {len(res['reverted'])} 条）",
+                {"ok": True, **res, "flushed_translated": flushed},
+            )
+
+        if action == "revert_manual_edit":
+            chunk_key = str(args.get("chunk_key") or "").strip()
+            cp = FlywheelCheckpoint.load(ws)
+            entry = cp.data.get("chunks", {}).get(chunk_key)
+            if not isinstance(entry, dict):
+                return _tool_result(f"未找到切片：{chunk_key}", {"ok": False, "error": f"未找到切片：{chunk_key}"}, is_error=True)
+            uid_raw = args.get("uid")
+            uid_arg = str(uid_raw).strip() if uid_raw is not None and str(uid_raw).strip() else None
+            res = cp.revert_manual_edit(chunk_key, uid=uid_arg)
+            doc_id = str(entry.get("doc_id") or "")
+            doc = next((d for d in ws.load_all_document_maps() if d.doc_id == doc_id), None)
+            flushed = _flush_doc_translations_if_ready(cp, doc, cp.get_chunk_translations(chunk_key))
+            return _tool_result(
+                f"已还原手工修改：{chunk_key}（还原 {len(res['reverted'])} 条）",
+                {"ok": True, **res, "flushed_translated": flushed},
+            )
+
+        if action == "import_chunk_text":
+            chunk_key = str(args.get("chunk_key") or "").strip()
+            raw_text = str(args.get("raw_text") or "").strip()
+            dry_run = bool(args.get("dry_run", True))
+            cp = FlywheelCheckpoint.load(ws)
+            entry = cp.data.get("chunks", {}).get(chunk_key)
+            if not isinstance(entry, dict):
+                return _tool_result(f"未找到切片：{chunk_key}", {"ok": False, "error": f"未找到切片：{chunk_key}"}, is_error=True)
+            if not raw_text:
+                return _tool_result("导入文本不能为空", {"ok": False, "error": "导入文本不能为空"}, is_error=True)
+
+            # Reuse update_pilot dual-format parsing: paired `原文：[#uid]...\n译文：[#uid]...` OR pure `[#uid] ...`
+            if re.search(r"(?m)^\s*译文[：:]\s*\[#", raw_text):
+                extracted_tgt_lines: List[str] = []
+                copy_mode: Optional[str] = None
+                for ln in raw_text.splitlines():
+                    if re.match(r"^\s*原文[：:]\s*\[#", ln):
+                        copy_mode = "src"
+                        continue
+                    m_tgt = re.match(r"^\s*译文[：:]\s*(\[#.*)$", ln)
+                    if m_tgt:
+                        copy_mode = "tgt"
+                        extracted_tgt_lines.append(m_tgt.group(1))
+                        continue
+                    if copy_mode == "tgt":
+                        extracted_tgt_lines.append(ln)
+                normalized_text = "\n".join(extracted_tgt_lines).strip()
+            else:
+                normalized_text = raw_text
+
+            from core.ir_codec import extract_unit_text as _eut, parse_anchored_text as _pat
+            from core.token_guard import diff_tokens as _diff_tokens
+
+            parsed = _pat(normalized_text)
+            uids = list(entry.get("uids") or [])
+            uid_set = set(uids)
+            doc_id = str(entry.get("doc_id") or "")
+            doc = next((d for d in ws.load_all_document_maps() if d.doc_id == doc_id), None)
+            unit_by_id = {u.uid: u for u in doc.units} if doc else {}
+            token_profile = (doc.token_profile if doc else "adv") or "adv"
+            translations = entry.get("translations") if isinstance(entry.get("translations"), dict) else {}
+
+            missing_uids = [u_id for u_id in uids if u_id not in parsed.entries]
+            extra_uids = [u_id for u_id in parsed.order if u_id not in uid_set]
+
+            diffs: List[Dict[str, Any]] = []
+            edits_to_apply: Dict[str, str] = {}
+            bracket_tag_re = re.compile(r"\[[a-zA-Z][a-zA-Z0-9_=-]*\]")
+
+            for uid in uids:
+                if uid not in parsed.entries:
+                    continue
+                u = unit_by_id.get(uid)
+                raw_body = parsed.entries[uid]
+                new_text = _eut(raw_body, bool(u and u.speaker), (u.field_name if u else None))
+                cur_text = str(translations.get(uid) or "")
+                if new_text == cur_text:
+                    continue
+                tag_warnings: List[str] = []
+                if u is not None:
+                    td = _diff_tokens(u.source, new_text, profile=token_profile)
+                    if td.missing_critical:
+                        tag_warnings.append("缺少控制符: " + ", ".join(td.missing_critical))
+                    if td.extra_critical:
+                        tag_warnings.append("多余控制符: " + ", ".join(td.extra_critical))
+                    src_brackets = bracket_tag_re.findall(u.source)
+                    if src_brackets:
+                        dst_brackets = bracket_tag_re.findall(new_text)
+                        from collections import Counter as _Counter
+                        miss_br = list((_Counter(src_brackets) - _Counter(dst_brackets)).elements())
+                        if miss_br:
+                            tag_warnings.append("缺少内联标签: " + ", ".join(miss_br))
+                diffs.append(
+                    {
+                        "uid": uid,
+                        "before": cur_text,
+                        "after": new_text,
+                        "tag_warnings": tag_warnings,
+                    }
+                )
+                edits_to_apply[uid] = new_text
+
+            report = {
+                "ok": True,
+                "chunk_key": chunk_key,
+                "dry_run": dry_run,
+                "parsed_count": len(parsed.entries),
+                "changed_count": len(diffs),
+                "diffs": diffs,
+                "missing_uids": missing_uids,
+                "extra_uids": extra_uids,
+                "duplicates": list(parsed.duplicates),
+                "warning_count": sum(1 for d in diffs if d["tag_warnings"]),
+            }
+            if dry_run:
+                return _tool_result(
+                    f"导入预览：{chunk_key} 变动 {len(diffs)} 条（缺 {len(missing_uids)} / 多余 {len(extra_uids)}）",
+                    report,
+                )
+
+            apply_res = cp.apply_manual_edits(chunk_key, edits_to_apply, source="external_import")
+            flushed = _flush_doc_translations_if_ready(cp, doc, cp.get_chunk_translations(chunk_key))
+            report["applied"] = apply_res["applied"]
+            report["reverted"] = apply_res["reverted"]
+            report["manual_fixes"] = apply_res["manual_fixes"]
+            report["proofread_status"] = apply_res["proofread_status"]
+            report["flushed_translated"] = flushed
+            return _tool_result(
+                f"外部导入完成：{chunk_key}（应用 {len(apply_res['applied'])} 条，还原 {len(apply_res['reverted'])} 条）",
+                report,
             )
 
         if action == "retranslate_chunk":
@@ -2483,20 +2876,27 @@ class GameLocMcpServer:
                 term_graph=term_graph,
             )
             if ok_c:
+                manual_policy = str(args.get("manual_policy") or "preserve").strip().lower()
+                preserve_manual = (manual_policy != "overwrite")
                 cp.mark_done(
                     chunk_key,
                     cleaned_map,
                     lane_id=int(entry.get("lane_id") or 1),
                     epoch_id=int(entry.get("epoch_id") or 1),
                     model=primary_cfg.model,
+                    preserve_manual=preserve_manual,
                 )
                 # Flush updated doc file if all units of this doc are now available
-                merged = cp.get_doc_translations(doc_id)
-                if len(merged) >= len(doc.units):
-                    _write_document_units(ws, doc, merged)
+                _flush_doc_translations_if_ready(cp, doc)
                 return _tool_result(
                     f"单块重翻成功：{chunk_key}（{len(cleaned_map)} 条）",
-                    {"ok": True, "chunk_key": chunk_key, "model": primary_cfg.model, "translated_count": len(cleaned_map)},
+                    {
+                        "ok": True,
+                        "chunk_key": chunk_key,
+                        "model": primary_cfg.model,
+                        "translated_count": len(cleaned_map),
+                        "manual_policy": "preserve" if preserve_manual else "overwrite",
+                    },
                 )
             cp.mark_abnormal(
                 chunk_key, err_msg, lane_id=int(entry.get("lane_id") or 1), epoch_id=int(entry.get("epoch_id") or 1)
@@ -2694,6 +3094,137 @@ class GameLocMcpServer:
         except Exception as exc:
             return _tool_result(f"打开目录失败：{exc}", {"ok": False, "error": str(exc)}, is_error=True)
 
+    @staticmethod
+    def _detect_steam_app_id(game_dir: Optional[Path]) -> Optional[str]:
+        """Detect Steam AppID from steam_appid.txt or parent steamapps/appmanifest_*.acf (read-only)."""
+        if game_dir is None or not game_dir.is_dir():
+            return None
+        appid_txt = game_dir / "steam_appid.txt"
+        if appid_txt.is_file():
+            try:
+                val = appid_txt.read_text(encoding="utf-8", errors="ignore").strip()
+                if val.isdigit():
+                    return val
+            except OSError:
+                pass
+        if game_dir.parent.name.lower() == "common":
+            steamapps = game_dir.parent.parent
+            if steamapps.is_dir():
+                target_dir = game_dir.name.lower()
+                pat_install = re.compile(r'"installdir"\s+"([^"]+)"', re.IGNORECASE)
+                pat_appid = re.compile(r'"appid"\s+"(\d+)"', re.IGNORECASE)
+                try:
+                    for acf in steamapps.glob("appmanifest_*.acf"):
+                        try:
+                            text = acf.read_text(encoding="utf-8", errors="ignore")
+                        except OSError:
+                            continue
+                        m_dir = pat_install.search(text)
+                        if m_dir and m_dir.group(1).strip().lower() == target_dir:
+                            m_id = pat_appid.search(text)
+                            if m_id:
+                                return m_id.group(1)
+                except OSError:
+                    pass
+        return None
+
+    def tool_gameloc_launch_krkrextract(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        krkr_exe = locate_tool("KrkrExtract")
+        expected_path = BIN_ROOT / "adv" / "KrkrExtract" / "KrkrExtract.Lite.exe"
+        if krkr_exe is None or not krkr_exe.is_file():
+            err = (
+                f"未检测到 KrkrExtract.Lite.exe / KrkrExtract.exe。请下载后放置到："
+                f"bin/adv/KrkrExtract/（完整路径：{expected_path}）"
+            )
+            return _tool_result(
+                err,
+                {
+                    "ok": False,
+                    "installed": False,
+                    "expected_path": str(expected_path),
+                    "error": err,
+                },
+                is_error=True,
+            )
+
+        game_dir_raw = str(args.get("game_dir") or "").strip()
+        ws_raw = str(args.get("workspace") or "").strip()
+        if not game_dir_raw and ws_raw:
+            try:
+                ws_obj = GameWorkspace(ws_raw)
+                if ws_obj.exists():
+                    game_dir_raw = ws_obj.load_manifest().game_dir
+            except Exception:
+                pass
+
+        game_dir = Path(game_dir_raw).resolve() if game_dir_raw else None
+        if game_dir is not None and not game_dir.is_dir():
+            err = f"游戏目录不存在：{game_dir}"
+            return _tool_result(err, {"ok": False, "error": err}, is_error=True)
+
+        game_exe_raw = str(args.get("game_exe") or "").strip()
+        game_exe: Optional[Path] = Path(game_exe_raw).resolve() if game_exe_raw else None
+        if (game_exe is None or not game_exe.is_file()) and game_dir is not None:
+            from adapters.adv.kirikiri_xp3 import _find_game_exe
+            game_exe = _find_game_exe(game_dir)
+
+        cmd = [str(krkr_exe)]
+        if game_exe is not None and game_exe.is_file():
+            cmd.append(str(game_exe))
+        # Keep cwd as game_dir so the game finds data.xp3 / steam_api.dll,
+        # and prepend KrkrExtract dir to PATH so LoadLibraryW finds KrkrExtract DLLs.
+        cwd = str(game_dir) if game_dir is not None else str(krkr_exe.parent)
+
+        env = os.environ.copy()
+        krkr_dir = str(krkr_exe.parent)
+        env["PATH"] = f"{krkr_dir}{os.pathsep}{env.get('PATH', '')}" if env.get("PATH") else krkr_dir
+        steam_app_id = self._detect_steam_app_id(game_dir)
+        if steam_app_id:
+            env["SteamAppId"] = steam_app_id
+            env["SteamGameId"] = steam_app_id
+
+        # MCP stdio servers run hidden (SW_HIDE) and own the JSON-RPC stdio pipes;
+        # force SW_SHOWNORMAL and detach stdio so the KrkrExtract GUI window is
+        # visible and never inherits or blocks the MCP transport pipes.
+        popen_kwargs: Dict[str, Any] = {
+            "cwd": cwd,
+            "env": env,
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+        if os.name == "nt":
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            si.wShowWindow = 1  # SW_SHOWNORMAL
+            popen_kwargs["startupinfo"] = si
+            popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+
+        try:
+            proc = subprocess.Popen(cmd, **popen_kwargs)
+        except Exception as exc:
+            err = f"拉起 KrkrExtract 失败：{exc}"
+            return _tool_result(err, {"ok": False, "error": err}, is_error=True)
+
+        steam_note = f"，已自动注入 SteamAppId={steam_app_id}" if steam_app_id else ""
+        msg = (
+            f"已拉起 KrkrExtract（PID {proc.pid}{steam_note}），请拖入 data.xp3 解包至 "
+            "KrkrExtract_Output/ 后再点击「一键提取」。"
+        )
+        return _tool_result(
+            msg,
+            {
+                "ok": True,
+                "installed": True,
+                "mode": "cold_launch",
+                "pid": proc.pid,
+                "krkrextract_path": str(krkr_exe),
+                "game_dir": str(game_dir) if game_dir else "",
+                "game_exe": str(game_exe) if game_exe else "",
+                "steam_app_id": steam_app_id or "",
+            },
+        )
+
     # ------------------------------------------------------------------
     # MCP Protocol Registration & Dispatch
     # ------------------------------------------------------------------
@@ -2786,8 +3317,9 @@ class GameLocMcpServer:
             {"name": "app_run_pipeline_b", "title": "Run Mode B Pipeline", "description": "App-only Mode B launcher.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "game_dir": {"type": "string"}, "main_api_id": {"type": "string"}, "lead_api_id": {"type": "string"}, "db_api_id": {"type": "string"}, "pilot_api_id": {"type": "string"}, "critique_api_id": {"type": "string"}, "review_api_id": {"type": "string"}, "global_guide_ids": {"type": "array", "items": {"type": "string"}}, "work_guide_id": {"type": "string"}, "supplementary_guide": {"type": "string"}, "selected_doc_ids": {"type": "array", "items": {"type": "string"}}, "concurrency": {"type": "integer"}, "direct_through": {"type": "boolean"}, "pilot_approved": {"type": "boolean"}, "enable_proofread": {"type": "boolean"}, "auto_inject": {"type": "boolean"}, "resume": {"type": "boolean"}, "background": {"type": "boolean"}}}, "_meta": app_only},
             {"name": "app_run_proofread", "title": "Run Dual-Model Proofread", "description": "App-only standalone proofread launcher.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "main_api_id": {"type": "string"}, "lead_api_id": {"type": "string"}, "critique_api_id": {"type": "string"}, "review_api_id": {"type": "string"}, "global_guide_ids": {"type": "array", "items": {"type": "string"}}, "work_guide_id": {"type": "string"}, "supplementary_guide": {"type": "string"}, "selected_doc_ids": {"type": "array", "items": {"type": "string"}}, "concurrency": {"type": "integer"}, "background": {"type": "boolean"}}}, "_meta": app_only},
             {"name": "app_get_pipeline_status", "title": "Get Pipeline Status", "description": "App-only pipeline status poller.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}}}, "_meta": app_only},
-            {"name": "app_flywheel_matrix", "title": "Flywheel Chunk Matrix & Controls", "description": "App-only chunk matrix inspector, cooperative pause, single-chunk retranslate, pilot exemplar editor, and granular translation reset.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "workspace": {"type": "string"}, "scope": {"type": "string"}, "doc_id": {"type": "string"}, "show_all": {"type": "boolean"}, "only_abnormal": {"type": "boolean"}, "db_only_abnormal": {"type": "boolean"}, "small_only_abnormal": {"type": "boolean"}, "maps_doc_id": {"type": "string"}, "maps_only_abnormal": {"type": "boolean"}, "chunk_key": {"type": "string"}, "use_lead": {"type": "boolean"}, "main_api_id": {"type": "string"}, "lead_api_id": {"type": "string"}, "global_guide_ids": {"type": "array", "items": {"type": "string"}}, "work_guide_id": {"type": "string"}, "supplementary_guide": {"type": "string"}, "target_lang": {"type": "string"}, "pilot_target_block": {"type": "string"}, "concurrency": {"type": "integer"}, "stage_models": {"type": "object"}}}, "_meta": app_only},
+            {"name": "app_flywheel_matrix", "title": "Flywheel Chunk Matrix & Controls", "description": "App-only chunk matrix inspector, cooperative pause, single-chunk retranslate, manual inline edit & external import, pilot exemplar editor, and granular translation reset.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "workspace": {"type": "string"}, "scope": {"type": "string"}, "doc_id": {"type": "string"}, "show_all": {"type": "boolean"}, "only_abnormal": {"type": "boolean"}, "only_manual": {"type": "boolean"}, "db_only_abnormal": {"type": "boolean"}, "db_only_manual": {"type": "boolean"}, "small_doc_id": {"type": "string"}, "small_show_all": {"type": "boolean"}, "small_only_abnormal": {"type": "boolean"}, "small_only_manual": {"type": "boolean"}, "maps_doc_id": {"type": "string"}, "maps_only_abnormal": {"type": "boolean"}, "maps_only_manual": {"type": "boolean"}, "chunk_key": {"type": "string"}, "uid": {"type": "string"}, "target": {"type": "string"}, "edits": {"type": "object"}, "source": {"type": "string"}, "raw_text": {"type": "string"}, "dry_run": {"type": "boolean"}, "manual_policy": {"type": "string"}, "use_lead": {"type": "boolean"}, "main_api_id": {"type": "string"}, "lead_api_id": {"type": "string"}, "global_guide_ids": {"type": "array", "items": {"type": "string"}}, "work_guide_id": {"type": "string"}, "supplementary_guide": {"type": "string"}, "target_lang": {"type": "string"}, "pilot_target_block": {"type": "string"}, "concurrency": {"type": "integer"}, "stage_models": {"type": "object"}}}, "_meta": app_only},
             {"name": "app_open_folder", "title": "Open Folder", "description": "App-only OS file explorer opener.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "subdir": {"type": "string"}}}, "_meta": app_only},
+            {"name": "gameloc_launch_krkrextract", "title": "Launch KrkrExtract", "description": "App-only launcher for KrkrExtract.exe to unpack encrypted Kirikiri2/KrKrZ XP3 archives.", "inputSchema": {"type": "object", "properties": {"game_dir": {"type": "string"}, "workspace": {"type": "string"}, "game_exe": {"type": "string"}}}, "_meta": app_only},
         ]
 
     def process_message(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -2880,6 +3412,7 @@ class GameLocMcpServer:
                 "app_get_pipeline_status": self.tool_app_get_pipeline_status,
                 "app_flywheel_matrix": self.tool_app_flywheel_matrix,
                 "app_open_folder": self.tool_app_open_folder,
+                "gameloc_launch_krkrextract": self.tool_gameloc_launch_krkrextract,
             }
             handler = dispatch.get(name)
             if not handler:

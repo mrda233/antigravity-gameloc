@@ -1645,11 +1645,19 @@ def run_proofread(
                     skipped_resumed += 1
                     continue
                 if pr_st == "flagged":
+                    locked_uids = checkpoint.get_locked_manual_uids(chunk_key)
                     saved_flags = checkpoint.get_proofread_flags(chunk_key)
-                    valid_flags = [f for f in saved_flags if str(f.get("uid") or "") in uid_to_idx]
+                    valid_flags = [
+                        f for f in saved_flags
+                        if str(f.get("uid") or "") in uid_to_idx and str(f.get("uid") or "") not in locked_uids
+                    ]
                     if valid_flags:
                         doc_contexts[doc.doc_id]["flagged_items"].extend(valid_flags)
                         doc_contexts[doc.doc_id]["flagged_by_chunk"][chunk_key] = valid_flags
+                        skipped_resumed += 1
+                        continue
+                    elif saved_flags:
+                        checkpoint.mark_proofread_done(chunk_key, fixes=0, changes=[])
                         skipped_resumed += 1
                         continue
             pending_chunks.append((doc.doc_id, chunk_key, c_idx, total_for_doc, chunk_units))
@@ -1830,7 +1838,12 @@ def run_proofread(
                             )
             settled: List[Dict[str, Any]] = []
             for doc_id, chunk_key, _c_idx, _c_total, _chunk_units in batch:
-                c_flags = flags_by_ck[chunk_key][1]
+                locked_uids = checkpoint.get_locked_manual_uids(chunk_key)
+                c_flags = [
+                    f for f in flags_by_ck[chunk_key][1]
+                    if str(f.get("uid") or "") not in locked_uids
+                ]
+                flags_by_ck[chunk_key] = (doc_id, c_flags)
                 if not c_flags:
                     settled.append({"chunk_key": chunk_key, "status": "passed", "fixes": 0, "changes": []})
                 else:
@@ -2100,6 +2113,9 @@ def run_proofread(
                         continue
                     d_id, ck, orig_flag = hit
                     real_uid = orig_flag["uid"]
+                    if real_uid in checkpoint.get_locked_manual_uids(ck):
+                        total_rejected += 1
+                        continue
                     ctx = doc_contexts[d_id]
                     d_obj: DocumentIR = ctx["doc"]
                     c_map: Dict[str, str] = ctx["cleaned_map"]
@@ -2511,13 +2527,18 @@ def reset_workspace_translation(workspace: GameWorkspace, scope: str) -> Dict[st
                 doc_id = str(entry.get("doc_id") or "")
                 if isinstance(changes, list) and changes and doc_id:
                     tr_dict = entry.get("translations")
+                    mo = entry.get("manual_overrides")
+                    locked_uids = {
+                        str(k) for k, v in mo.items()
+                        if isinstance(v, dict) and bool(v.get("locked", True))
+                    } if isinstance(mo, dict) else set()
                     doc_rev = revert_by_doc.setdefault(doc_id, {})
                     # Walk in reverse so if a uid was edited more than once, the earliest `before` wins
                     for chg in reversed(changes):
                         if not isinstance(chg, dict):
                             continue
                         uid = str(chg.get("uid") or "").strip()
-                        if uid and "before" in chg:
+                        if uid and "before" in chg and uid not in locked_uids:
                             before_val = str(chg.get("before") or "")
                             doc_rev[uid] = before_val
                             if isinstance(tr_dict, dict):

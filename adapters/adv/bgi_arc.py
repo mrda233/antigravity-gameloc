@@ -37,8 +37,13 @@ def is_arc20_file(path: Path) -> bool:
         return False
 
 
-def list_arc20_names(path: Path) -> List[str]:
-    """Quickly read only the entry directory of a BURIKO ARC20 archive without reading payloads."""
+def read_arc20_directory(
+    path: Path,
+) -> Tuple[int, List[Tuple[str, int, int, bytes]]]:
+    """Read only the BURIKO ARC20 header and directory table without loading entry payloads.
+
+    Returns ``(data_base, entries)`` where each entry is ``(name, rel_off, size, reserved)``.
+    """
     with path.open("rb") as f:
         hdr = f.read(ARC20_HEADER_SIZE)
         if len(hdr) < ARC20_HEADER_SIZE or not hdr.startswith(ARC20_MAGIC):
@@ -48,12 +53,22 @@ def list_arc20_names(path: Path) -> List[str]:
         if len(table) < count * ARC20_ENTRY_SIZE:
             raise ValueError(f"BURIKO ARC20 索引表截断：{path}")
 
-    names: List[str] = []
+    data_base = ARC20_HEADER_SIZE + count * ARC20_ENTRY_SIZE
+    entries: List[Tuple[str, int, int, bytes]] = []
     for i in range(count):
         base = i * ARC20_ENTRY_SIZE
         raw_name = table[base : base + 96].split(b"\x00", 1)[0]
-        names.append(raw_name.decode("cp932", errors="replace"))
-    return names
+        name = raw_name.decode("cp932", errors="replace")
+        rel_off, size = struct.unpack_from("<II", table, base + 96)
+        reserved = table[base + 104 : base + 128]
+        entries.append((name, rel_off, size, reserved))
+    return data_base, entries
+
+
+def list_arc20_names(path: Path) -> List[str]:
+    """Quickly read only the entry directory of a BURIKO ARC20 archive without reading payloads."""
+    _, entries = read_arc20_directory(path)
+    return [name for name, _, _, _ in entries]
 
 
 def parse_arc20(data: bytes) -> List[Arc20Entry]:
@@ -136,6 +151,8 @@ def decompress_dsc(data: bytes) -> bytes:
 
     # 2. Build canonical Huffman decode tree (flat array of [left, right] pairs; <0 means leaf ~sym)
     # Using a simple nested node table: node[i] = [child0, child1], leaf encoded as -(sym + 1)
+    if not symbols:
+        raise ValueError("DSC 1.00 Huffman 码长表为空")
     nodes: List[List[Optional[int]]] = [[None, None]]
     code = 0
     prev_len = 0
@@ -151,8 +168,12 @@ def decompress_dsc(data: bytes) -> bytes:
                 nxt = len(nodes)
                 nodes.append([None, None])
                 nodes[cur][bit] = nxt
+            elif nxt < 0:
+                raise ValueError("DSC 1.00 Huffman 码树前缀冲突")
             cur = nxt
         last_bit = code & 1
+        if cur >= len(nodes):
+            raise ValueError("DSC 1.00 Huffman 码树索引越界")
         nodes[cur][last_bit] = -(sym + 1)
 
     # 3. Decode bitstream (MSB-first)
