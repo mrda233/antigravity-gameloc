@@ -11,13 +11,17 @@
 | Priority | 适配器名 | 引擎族 | 模块路径 | 实机验证代表作 |
 | :---: | :--- | :---: | :--- | :--- |
 | `10` | `bgi_bsi` | `adv` | `adapters/adv/bgi_bsi.py` | 《巧克甜恋2》（Amairo Chocolate 2） |
+| `11` | `bgi_native` | `adv` | `adapters/adv/bgi_native.py` | 《ジュエリー・ハーツ・アカデミア》（32 位）、《恋と魔法のティーパーティー 体験版》（64 位） |
 | `15` | `rpgmaker_rgss3` | `rpg` | `adapters/rpg/rpgmaker_rgss.py` | 《Fall in Labyrinth》《风巢之门》 |
+| `17` | `kirikiri_xp3` | `adv` | `adapters/adv/kirikiri_xp3.py` | Kirikiri2 / KrKrZ（未加密 `.xp3` 与 KrkrExtract 解包 `.ks`） |
 | `18` | `eushully_sys4` | `adv` | `adapters/adv/eushully_sys4.py` | 《天冥のコンキスタ》（天冥的征服者） |
 | `18` | `miris_daf` | `adv` | `adapters/adv/miris_daf.py` | 《月陽炎 DVD Edition》（本篇 + FD） |
 | `18` | `tyrano_asar` | `adv` | `adapters/adv/tyrano_asar.py` | 《CompanyTrip》 |
+| `19` | `avarice_dungeon` | `rpg` | `adapters/rpg/avarice_dungeon.py` | 《Avarice Dungeon》（RPG Maker MV + `rr_cs.js` `.x` 表） |
 | `19` | `lucifen_lpk` | `adv` | `adapters/adv/lucifen_lpk.py` | 《SHUFFLE！Essence＋》 |
 | `20` | `artemis_pfs` | `adv` | `adapters/adv/artemis_pfs.py` | 《Princess×Princess》（Navel） |
 | `20` | `rpgmaker_mv_mz` | `rpg` | `adapters/rpg/rpgmaker_mv_mz.py` | RPG Maker MV / MZ 标准工程 |
+| `22` | `teatime_lovedeath` | `adv` | `adapters/adv/teatime_lovedeath.py` | 《らぶデス５５５！》（LoveDeath 555） |
 | `23` | `pjadv` | `adv` | `adapters/adv/pjadv.py` | 《Prism Ark》（プリズム・アーク，SoftDenchi DL 版） |
 | `28` | `unity_assets` | `rpg` | `adapters/rpg/unity_assets.py` | 《ぐるぐる痴漢電車》（Unity 3D + Mono） |
 | `30` | `unity_xunity` | `rpg` | `adapters/rpg/unity_text.py` | Unity XUnity 工程 |
@@ -190,7 +194,48 @@
 
 ---
 
-### 9. `tyrano_asar` / `rpgmaker_mv_mz` / `unity_xunity` & 外置 CLI 桥接
+### 9. `bgi_native` — 日版原生 BGI / Ethornell（32 位 & 64 位，ADV）
+- **实机验证**：《ジュエリー・ハーツ・アカデミア》（32 位 `jeweha.exe`）、《恋と魔法のティーパーティー 体験版》（64 位 `koitea.exe`）。
+- **底层格式与回封**：
+  - 直接解析 `BURIKO ARC20` + `DSC 1.00` + `BurikoCompiledScriptVer1.00` 字节码，探测与索引阶段头部直探，避免将音视频大包读入内存。
+  - 脚本回封采用**末尾无损追加**：将 GBK 译文追加到脚本字节流末尾，原地仅重写对应 `OP_PUSH_STR` 的 4 字节偏移并重新打包有改动的 `.arc`（未改动包不输出，支持 `partial=True` 预览补丁）。
+  - **PE32（x86）与 PE32+（x64 RIP-relative IAT）双架构免转区 GBK 补丁**：覆盖 `CreateFontA/W` 字符集（`0x80/0x01 → 0x86`）与字重（`FW_THIN 100 → FW_NORMAL 400`，防止微软雅黑被映射为 Light 细体）、`MultiByteToWideChar` / `WideCharToMultiByte` 代码页 `932 → 936`（保留 UTF-8 `65001` 分支）、Shift-JIS 首字节判定放宽（含 MSVC x64 优化形态）、CP932 与 UTF-16LE（含 `DIALOG` 资源段）日文字体名原位替换，以及 `system.arc` / `sysprg.arc` 内 `._bp` 字体名与系统提示词原位修补。
+- **关键避坑点**：
+  1. **`._bp` 字节码保护**：扫描与原位修补 `._bp` 字符串时必须严格跳过字节码区（从末尾逆向定位合法字符串表起点 `str_table_start`，返回前断言字节码区 0 字节改动），否则覆写指令会直接触发 `usdtwnd._bp` `$8A4C` 存档闪退。
+  2. **`usdtwnd._bp` 30B Shift-JIS 全角数字表**：偏移表内 `０..９`（`\x82\x4f\x00...\x82\x58\x00`）需同步原位等长替换为 GBK 全角数字表（`\xa3\xb0\x00...\xa3\xb9\x00`）。
+  3. **`scrmsg._bp` 单字标点常量**：`\x00\x81\x40\x00`（全角空格，防 Backlog 行首出 `丂`）与 `\x00\x81\x5e\x00`（`／` 说话人分隔符）及常见全角引号需原位替换为 GBK 对应 2 字节串。
+  4. **说话人拆分与图形弹窗边界**：`db_speakers` 自动按 `／` 拆分 `显示名／内部名`，仅翻译左侧并在回写时拼回原 CP932 内部后缀，避免出现 `？？？／莉莫涅` 拼接异常或角色索引失效；`SGDialog*` 退出弹窗为 `sysgrp.arc` 内 DSC 压缩图片而非纯文本。
+
+---
+
+### 10. `kirikiri_xp3` — Kirikiri2 / KrKrZ（`.xp3` / KAG `.ks`，ADV）
+- **底层格式与回封**：
+  - 零依赖纯 Python 实现 XP3 v1/v2 读包与标准无加密增量 `patch.xp3`（已存在时自动递增避让 `patch2.xp3`）打包。
+  - 双模式探测：优先接管 `KrkrExtract_Output/`、`data/`、`scenario/` 下的明文 `.ks`，其次直读未加密 `.xp3`；对 `.tpm` 等加密包做密文可读性校验（如半角片假名密度与 KAG 结构检查），未解密时标记 `needs_krkrextract=True` 引导 KrkrExtract 解包。
+- **提取与回封思路**：
+  - 引号感知 KAG/KAGEx `.ks` 解析（跳过 `iscript`/注释/label/`@` 指令行，剥离首尾演出标签，提取静态 `glink text`）与精确 span 写回；
+  - 保留原文件编码（UTF-16LE BOM / UTF-8 / CP932）与 CRLF/LF 换行，支持 `partial=True` 预览补丁与散落输出（`loose_output`）。
+
+---
+
+### 11. `teatime_lovedeath` — TEATIME 3D ADV（`LoveDeath 555`）
+- **实机验证**：《らぶデス５５５！》（LoveDeath 555）。
+- **底层格式与回封**：
+  - 直接解析 `text/` 下的散落 Shift-JIS 脚本，覆盖 `[TextStart]..[TextEnd]` 对白块与 `[Choices]` 选项块；
+  - 去重提取说话人至 `db_names`；写回时执行 GBK 安全符号归一，严格保持原始脚本结构与换行。
+- **EXE 补丁**：原生 `.exe` GBK + 4GB LAA 补丁（`CreateFontA` / `D3DXCreateFontIndirectA` 字符集 `0x80 → 0x86`、Shift-JIS 首字节判定放宽至 `0x81..0xFE` 及中文字体名原位替换）。
+
+---
+
+### 12. `avarice_dungeon` — Avarice Dungeon 特化适配（RPG Maker MV + `rr_cs.js` `.x` 表）
+- **实机验证**：《Avarice Dungeon》（RPG Maker MV + `rr_cs.js` 自定义表）。
+- **底层格式与提取/回封**：
+  - 优先级 `19` 位于通用 `rpgmaker_mv_mz`（`20`）之前；除标准 MV 文本外，专门覆盖 `rr_cs.js` 读取的逗号分隔 `.x` 数据表（`c01.x`~`c0x.x`、技能、关键词、Debuff、选择支与 `D_TEXT` 等）并保留原始 BOM 与 CRLF/LF 换行。
+  - **关键避坑点**：写回 `.x` 单元格时强制将半角逗号 `,` 转为全角 `，`（并折叠换行符为空格），保护原版 `rr_cs.js` 的裸 `split(',')` 解析不被截断错列；中文字体注入通过 `unicode-range` 补丁 `gamefont.css` 实现，保留原字体负责 ASCII 显示。
+
+---
+
+### 13. `tyrano_asar` / `rpgmaker_mv_mz` / `unity_xunity` & 外置 CLI 桥接
 - **`tyrano_asar`**：支持 Electron `resources/app.asar` 流式重打包与散落 `.ks` 剧本（实测《CompanyTrip》）。
 - **`rpgmaker_mv_mz`**：支持 MV（`www/data/*.json`）与 MZ（`data/*.json`），含 MZ 事件码 `101` 说话人、`401` 多行对话重排与 `gamefont.css`/`game.css` 中文字体注入。
 - **`unity_xunity`**：与 `XUnity.AutoTranslator` 映射表双向对接。
