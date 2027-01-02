@@ -7,12 +7,22 @@ from pathlib import Path
 
 from adapters.adv.bgi_arc import (
     DSC_MAGIC,
+    PACKFILE_MAGIC,
     Arc20Entry,
+    _bgi_prng_step,
     decompress_dsc,
+    detect_bgi_arc_format,
     is_arc20_file,
+    is_bgi_arc_file,
+    is_packfile_arc,
     parse_arc20,
+    parse_bgi_arc,
+    parse_packfile,
     read_arc20_directory,
+    read_packfile_directory,
     serialize_arc20,
+    serialize_bgi_arc,
+    serialize_packfile,
 )
 from adapters.adv.bgi_bsi import (
     BGI_MAGIC,
@@ -20,6 +30,10 @@ from adapters.adv.bgi_bsi import (
     OP_DISPLAY_TEXT,
     OP_PUSH_INT,
     OP_PUSH_STR,
+    OP_SELECT_V1,
+    OP_STORE_CHOICE_V1,
+    get_bgi_code_start,
+    is_headerless_bgi_script,
     parse_bgi_events,
     serialize_bsi,
 )
@@ -29,6 +43,7 @@ from adapters.adv.bgi_native import (
     _detect_bp_string_table_start,
     _find_iat_call_sites,
     _parse_pe_layout,
+    patch_bp_datetime_formats,
     _select_font_bytes_for_slot,
     _truncate_gbk_bytes,
     patch_bgi_exe_gbk,
@@ -494,7 +509,7 @@ class TestBgiNativeAdapter(unittest.TestCase):
         self.assertEqual(report["font_names"], 3)  # MS Gothic + ＭＳ ゴシック + ＭＳ 明朝
         self.assertEqual(report["font_names_utf16"], 2)  # ＭＳ Ｐゴシック + ＭＳ ゴシック (UTF-16LE)
         self.assertEqual(report["reasons"], {})
-        # Verify branchless UTF-8 math: 0xFA41 + 936 == 65001
+        # Verify branchless UTF-8 math: 0xFA41 + 936 == 65001 (preserves 3-byte UTF-8 CJK paths)
         self.assertIn(struct.pack("<I", 0xFA41), patched)
         self.assertIn(b"SimHei\x00\x00\x00\x00", patched)
         # Verify CreateFontW weight patched from FW_THIN (100) to FW_NORMAL (400)
@@ -864,6 +879,684 @@ class TestBgiNativeAdapter(unittest.TestCase):
             self.assertIn("system.arc", legacy_names)
             self.assertIn("sysprg.arc", legacy_names)
             self.assertIn("jeweha.exe", legacy_names)
+
+    def test_dsc_prng_carry_boundary(self) -> None:
+        # Pick lo such that (20021 * lo) & 0xFFFF == 0xFFFF, triggering +1 carry into upper 16 bits
+        lo = (-pow(20021, -1, 65536)) & 0xFFFF
+        self.assertEqual((20021 * lo) & 0xFFFF, 0xFFFF)
+        hi = 0x1234
+        key = (hi << 16) | lo
+
+        v0 = 20021 * lo
+        v1 = (20021 * hi + 346 * lo + (v0 >> 16)) & 0xFFFF
+        expected_new_key = (((v1 << 16) | (v0 & 0xFFFF)) + 1) & 0xFFFFFFFF
+        self.assertEqual((expected_new_key >> 16) & 0xFFFF, (v1 + 1) & 0xFFFF)
+
+        new_key, rnd = _bgi_prng_step(key)
+        self.assertEqual(new_key, expected_new_key)
+        # Must return v1 & 0x7FFF (before +1 carry), NOT (new_key >> 16) & 0x7FFF
+        self.assertEqual(rnd, v1 & 0x7FFF)
+        self.assertNotEqual(rnd, (new_key >> 16) & 0x7FFF)
+
+    def test_packfile_arc_roundtrip_and_auto_dispatch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            arc_path = Path(tmp) / "data01000.arc"
+            entries = [
+                Arc20Entry(name="yak00000", data=b"\x10\x00\x00\x00hello", reserved=b"\x01\x02\x03\x04\x05\x06\x07\x08"),
+                Arc20Entry(name="yak00010", data=b"world_payload", reserved=b"\x00" * 8),
+            ]
+            raw_pf = serialize_packfile(entries)
+            self.assertTrue(raw_pf.startswith(PACKFILE_MAGIC))
+            arc_path.write_bytes(raw_pf)
+
+            self.assertTrue(is_packfile_arc(arc_path))
+            self.assertFalse(is_arc20_file(arc_path))
+            self.assertTrue(is_bgi_arc_file(arc_path))
+            self.assertEqual(detect_bgi_arc_format(arc_path), "packfile")
+
+            data_base, dir_entries = read_packfile_directory(arc_path)
+            self.assertEqual(data_base, 16 + 2 * 32)
+            self.assertEqual([e[0] for e in dir_entries], ["yak00000", "yak00010"])
+            self.assertEqual(dir_entries[0][3], b"\x01\x02\x03\x04\x05\x06\x07\x08")
+
+            parsed = parse_packfile(raw_pf)
+            self.assertEqual(len(parsed), 2)
+            self.assertEqual(parsed[0].data, entries[0].data)
+            self.assertEqual(parsed[1].data, entries[1].data)
+
+            fmt, auto_parsed = parse_bgi_arc(raw_pf)
+            self.assertEqual(fmt, "packfile")
+            self.assertEqual(serialize_bgi_arc(auto_parsed, fmt), raw_pf)
+
+    def test_headerless_bgi_v1_bytecode_and_packfile_extract_inject(self) -> None:
+        # Build synthetic headerless BGI v1 script (code_start = 0, starts with 0x10)
+        code = bytearray()
+        str_refs: list[tuple[int, bytes]] = []
+
+        def emit_u32(val: int) -> None:
+            code.extend(struct.pack("<I", val))
+
+        def emit_push_str(text: str) -> None:
+            emit_u32(OP_PUSH_STR)
+            op_off = len(code)
+            emit_u32(0)
+            str_refs.append((op_off, text.encode("cp932") + b"\x00"))
+
+        # BGI v1 prologue
+        emit_u32(0x10)
+        emit_u32(0x00)
+        # Dialogue with speaker
+        emit_push_str("フィーナ")
+        emit_push_str("夜明け前より瑠璃色な、最初の台詞です。")
+        emit_u32(OP_DISPLAY_TEXT)
+        # Narration without speaker
+        emit_u32(0)
+        emit_u32(0)
+        emit_push_str("静かな朝だった。")
+        emit_u32(OP_DISPLAY_TEXT)
+        # BGI v1 choice block: [0x04, 0x22, 0x20, OP_PUSH_STR, ptr, 0x09] x 2 + 0x164
+        for ch_text in ("もう少し麻衣と話す", "話は切り上げてバイトに向かう"):
+            emit_u32(0x04)
+            emit_u32(0x22)
+            emit_u32(0x20)
+            emit_push_str(ch_text)
+            emit_u32(OP_STORE_CHOICE_V1)
+            emit_u32(0x02)
+        emit_u32(OP_SELECT_V1)
+        emit_u32(0)
+
+        str_table_off = len(code)
+        str_table = bytearray()
+        for op_off, raw_s in str_refs:
+            rel = str_table_off + len(str_table)
+            str_table.extend(raw_s)
+            struct.pack_into("<I", code, op_off, rel)
+        v1_script = bytes(code) + bytes(str_table)
+
+        self.assertFalse(v1_script.startswith(BGI_MAGIC))
+        self.assertTrue(is_headerless_bgi_script(v1_script))
+        self.assertEqual(get_bgi_code_start(v1_script), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game_dir = root / "game"
+            ws_dir = root / "ws"
+            game_dir.mkdir()
+
+            (game_dir / "BGI.gdb").write_bytes(b"SDC FORMAT 1.00\x00")
+            pe_bytes, _ = _build_synthetic_pe32()
+            (game_dir / "BGI.exe").write_bytes(pe_bytes)
+            # Decoy larger launcher exe — BGI.exe must still be preferred
+            (game_dir / "ESS.exe").write_bytes(b"MZ" + b"\x00" * (len(pe_bytes) + 4096))
+            (game_dir / "data01000.arc").write_bytes(
+                serialize_packfile([Arc20Entry(name="yak00000", data=v1_script, reserved=b"\x00" * 8)])
+            )
+
+            adapter = BgiNativeAdapter()
+            det = adapter.detect(game_dir)
+            self.assertIsNotNone(det)
+            assert det is not None
+            self.assertEqual(det.adapter_name, "bgi_native")
+            self.assertEqual(det.details["main_exe"], "BGI.exe")
+            self.assertEqual(det.details["arc_formats"], ["packfile"])
+
+            ws = GameWorkspace(ws_dir)
+            docs = adapter.extract(game_dir, ws, ExtractOptions())
+            doc_map = {d.doc_id: d for d in docs}
+            self.assertIn("db_speakers", doc_map)
+            self.assertIn("script_yak00000", doc_map)
+            scr_doc = doc_map["script_yak00000"]
+            # 2 dialogue lines + 2 choice units
+            self.assertEqual(len(scr_doc.units), 4)
+            self.assertEqual(scr_doc.units[0].speaker, "フィーナ")
+            self.assertEqual(scr_doc.units[2].field_name, "choice")
+            self.assertEqual(scr_doc.units[3].field_name, "choice")
+
+            outputs = adapter.inject(
+                ws,
+                {
+                    "db_speakers": {"0001": "菲娜"},
+                    "script_yak00000": {
+                        "0001": "夜明前的琉璃色，第一句台词。",
+                        "0002": "这是一个宁静的清晨。",
+                        "0003": "再和麻衣多聊一会儿",
+                        "0004": "结束话题去打工",
+                    },
+                },
+                InjectOptions(),
+            )
+            out_names = {p.name for p in outputs}
+            self.assertIn("data01000.arc", out_names)
+            self.assertIn("BGI.exe", out_names)
+
+            repacked_raw = (ws.patch_output_dir / "data01000.arc").read_bytes()
+            # Must preserve PackFile archive format!
+            self.assertTrue(repacked_raw.startswith(PACKFILE_MAGIC))
+            repacked_entries = {e.name: e.data for e in parse_packfile(repacked_raw)}
+            reparsed = parse_bgi_events(repacked_entries["yak00000"], encoding="gbk")
+            r_lines = [e for e in reparsed if e.kind == "line"]
+            r_choices = [e for e in reparsed if e.kind == "choice"]
+            self.assertEqual(r_lines[0].speaker_jp, "菲娜")
+            self.assertEqual(r_lines[0].text_jp, "夜明前的琉璃色，第一句台词。")
+            self.assertEqual(r_lines[1].text_jp, "这是一个宁静的清晨。")
+            self.assertEqual(r_choices[0].choices_jp, ["再和麻衣多聊一会儿", "结束话题去打工"])
+
+    def test_patch_bgi_exe_pe32_wctomb_wide_window_default_cp_and_rsrc_isolation(self) -> None:
+        """
+        Regression test for BGI.exe ipl._bp IP=0x7AE crash fixes:
+          1. Wide 96B WC2MB window patches BOTH mov edi,932 (74B back) and mov eax,932 (44B back),
+             while clipping at preceding FF 15 and CC CC boundaries.
+          2. PE32 g_default_codepage (.text set_default_codepage + .data initial 932) -> 936.
+          3. font_names & font_names_utf16 scan .rdata/.data only and NEVER modify .rsrc DLGTEMPLATE.
+        """
+        image_base = 0x00400000
+        text_va, text_raw, text_size = 0x1000, 0x0200, 0x0400
+        rdata_va, rdata_raw, rdata_size = 0x2000, 0x0600, 0x0400
+        data_va, data_raw, data_size = 0x3000, 0x0A00, 0x0200
+        rsrc_va, rsrc_raw, rsrc_size = 0x4000, 0x0C00, 0x0200
+        buf = bytearray(rsrc_raw + rsrc_size)
+
+        buf[0:2] = b"MZ"
+        pe_off = 0x80
+        struct.pack_into("<I", buf, 0x3C, pe_off)
+        buf[pe_off : pe_off + 4] = b"PE\x00\x00"
+        struct.pack_into("<HH", buf, pe_off + 4, 0x014C, 4)  # i386, 4 sections
+        opt_sz = 0xE0
+        struct.pack_into("<HH", buf, pe_off + 20, opt_sz, 0x0102)
+        opt_off = pe_off + 24
+        struct.pack_into("<H", buf, opt_off, 0x010B)
+        struct.pack_into("<I", buf, opt_off + 28, image_base)
+        struct.pack_into("<II", buf, opt_off + 104, rdata_va, 40)
+
+        sec_off = opt_off + opt_sz
+        for idx, (name, va, rp, rs) in enumerate(
+            [
+                (b".text", text_va, text_raw, text_size),
+                (b".rdata", rdata_va, rdata_raw, rdata_size),
+                (b".data", data_va, data_raw, data_size),
+                (b".rsrc", rsrc_va, rsrc_raw, rsrc_size),
+            ]
+        ):
+            s = sec_off + idx * 40
+            buf[s : s + len(name)] = name
+            struct.pack_into("<IIII", buf, s + 8, rs, va, rs, rp)
+
+        # Import table in .rdata
+        iat_rva = rdata_va + 0x40
+        dll_rva = rdata_va + 0x80
+        struct.pack_into("<IIIII", buf, rdata_raw, iat_rva, 0, 0, dll_rva, iat_rva)
+        buf[rdata_raw + 0x80 : rdata_raw + 0x8D] = b"TESTAPI.dll\x00\x00"
+        apis = ["CreateFontA", "MultiByteToWideChar", "WideCharToMultiByte"]
+        iat_vas: dict[str, int] = {}
+        hn = 0xA0
+        for i, api in enumerate(apis):
+            struct.pack_into("<I", buf, rdata_raw + 0x40 + i * 4, rdata_va + hn)
+            iat_vas[api] = image_base + iat_rva + i * 4
+            raw_api = b"\x00\x00" + api.encode("ascii") + b"\x00"
+            buf[rdata_raw + hn : rdata_raw + hn + len(raw_api)] = raw_api
+            hn += len(raw_api) + (len(raw_api) % 2)
+
+        # .rdata font name (should be patched)
+        rdata_font = b"MS Gothic\x00"
+        buf[rdata_raw + 0x180 : rdata_raw + 0x180 + len(rdata_font)] = rdata_font
+
+        # .data g_default_codepage initialized to 932 (should be patched to 936)
+        default_cp_va = image_base + data_va + 0x20
+        struct.pack_into("<I", buf, data_raw + 0x20, 932)
+
+        # .rsrc DLGTEMPLATE font strings (MUST remain 100% untouched!)
+        rsrc_u16 = "ＭＳ Ｐゴシック".encode("utf-16le") + b"\x00\x00"
+        rsrc_cp932 = b"MS Gothic\x00"
+        buf[rsrc_raw + 0x20 : rsrc_raw + 0x20 + len(rsrc_u16)] = rsrc_u16
+        buf[rsrc_raw + 0x60 : rsrc_raw + 0x60 + len(rsrc_cp932)] = rsrc_cp932
+
+        # .text snippets
+        t = bytearray()
+        # (a) set_default_codepage: mov [default_cp_va], 65001 ... mov [default_cp_va], 932
+        t.extend(b"\xc7\x05" + struct.pack("<I", default_cp_va) + struct.pack("<I", 65001))
+        t.extend(b"\xc3\x33\xc0\xc3")
+        t.extend(b"\xc7\x05" + struct.pack("<I", default_cp_va) + struct.pack("<I", 932))
+        t.extend(b"\xc3\xcc\xcc\xcc")
+
+        # (b) Decoy previous function separated by CC CC with mov ebx, 932 (must NOT be touched)
+        decoy_off = text_raw + len(t)
+        t.extend(b"\xbb\xa4\x03\x00\x00\xc3\xcc\xcc")
+
+        # (c) BGI encoding converter (modeled on BGI.exe 0x0a0140):
+        #     mov edi, 65001; jmp +5; mov edi, 932 (74B before WC2MB!) ... mov eax, 932 (44B before WC2MB!)
+        t.extend(b"\xbf\xe9\xfd\x00\x00\xeb\x05")
+        edi_932_off = text_raw + len(t)
+        t.extend(b"\xbf\xa4\x03\x00\x00")
+        t.extend(b"\x90" * 25)
+        eax_932_off = text_raw + len(t)
+        t.extend(b"\xb8\xa4\x03\x00\x00\xba\xe9\xfd\x00\x00")
+        t.extend(b"\x90" * 34)
+        t.extend(b"\xff\x15" + struct.pack("<I", iat_vas["WideCharToMultiByte"]))
+        t.extend(b"\xcc\xcc")
+
+        # (d) MB2WC(932) immediately followed by WC2MB(65001) — WC2MB must clip at FF 15 and NOT count MB2WC's push 932
+        t.extend(b"\x68\xa4\x03\x00\x00\xff\x15" + struct.pack("<I", iat_vas["MultiByteToWideChar"]))
+        t.extend(b"\x68\xe9\xfd\x00\x00\xff\x15" + struct.pack("<I", iat_vas["WideCharToMultiByte"]))
+
+        buf[text_raw : text_raw + len(t)] = t
+
+        patched, report = patch_bgi_exe_gbk(bytes(buf), font_name="SimHei")
+        # Both mov edi,932 (74B back) and mov eax,932 (44B back) must be patched to 936
+        self.assertEqual(report["wctomb_cp932"], 2)
+        self.assertEqual(struct.unpack_from("<I", patched, edi_932_off + 1)[0], 936)
+        self.assertEqual(struct.unpack_from("<I", patched, eax_932_off + 1)[0], 936)
+        # Preceding function across CC CC must NOT be modified
+        self.assertEqual(struct.unpack_from("<I", patched, decoy_off + 1)[0], 932)
+        # MB2WC push 932 must be attributed to mbtowc_cp932 (not double-counted in wctomb_cp932)
+        self.assertEqual(report["mbtowc_cp932"], 1)
+        # g_default_codepage: both .text imm32 and .data initial value must be 936
+        self.assertEqual(report["default_codepage"], 2)
+        self.assertEqual(struct.unpack_from("<I", patched, data_raw + 0x20)[0], 936)
+        # .rdata font name patched, while .rsrc DLGTEMPLATE font strings remain 100% intact
+        self.assertEqual(report["font_names"], 1)
+        self.assertEqual(report["font_names_utf16"], 0)
+        self.assertEqual(patched[rsrc_raw : rsrc_raw + rsrc_size], bytes(buf[rsrc_raw : rsrc_raw + rsrc_size]))
+
+    def test_bp_speaker_brackets_and_datetime_formats_inplace(self) -> None:
+        # Bytecode region with decoy '【%s】' and '%02d月%02d日' that must remain untouched
+        decoy_brk = "【%s】".encode("cp932")
+        decoy_dt = "%02d月%02d日".encode("cp932")
+        bytecode = (
+            b"\x10\x00\x00\x00\x00\x01\x00\x00"
+            + b"\x00" * 8
+            + b"\x00" + decoy_brk + b"\x00" + decoy_dt + b"\x00"
+            + b"\x01\x04\x12\xec\x7e\x17\x00\x00"
+        )
+        debug_msg = "ウィンク開始要求時に無効なメッセージ [ $%.8X ] を受信しました".encode("cp932")
+        str_table = b"\x00".join(
+            [
+                "【%s】".encode("cp932"),
+                "【%s】\n".encode("cp932"),
+                "No.%02d%02d --月--日".encode("cp932"),
+                "--月--日--時--分".encode("cp932"),
+                "No.%02d%02d %02d月%02d日".encode("cp932"),
+                "%02d月%02d日%02d時%02d分".encode("cp932"),
+                "%02d月%02d日".encode("cp932"),
+                "%s  %s  %02d月%02d日%02d時%02d分".encode("cp932"),
+                debug_msg,
+            ]
+        ) + b"\x00\x00"
+        raw_bp = bytecode + str_table
+        st = _detect_bp_string_table_start(raw_bp)
+        self.assertEqual(st, len(bytecode))
+
+        p1, brk_hits = patch_bp_sjis_punctuation(raw_bp)
+        self.assertEqual(brk_hits, 2)
+        self.assertEqual(len(p1), len(raw_bp))
+        self.assertEqual(p1[:st], raw_bp[:st])
+        self.assertIn("【%s】".encode("gbk") + b"\x00", p1[st:])
+        self.assertIn("【%s】\n".encode("gbk") + b"\x00", p1[st:])
+        self.assertNotIn("【%s】".encode("cp932") + b"\x00", p1[st:])
+
+        p2, dt_hits = patch_bp_datetime_formats(p1)
+        self.assertEqual(dt_hits, 6)
+        self.assertEqual(len(p2), len(raw_bp))
+        self.assertEqual(p2[:st], raw_bp[:st])
+        self.assertIn("No.%02d%02d --月--日".encode("gbk") + b"\x00", p2[st:])
+        self.assertIn("--月--日--时--分".encode("gbk") + b"\x00", p2[st:])
+        self.assertIn("No.%02d%02d %02d月%02d日".encode("gbk") + b"\x00", p2[st:])
+        self.assertIn("%02d月%02d日%02d时%02d分".encode("gbk") + b"\x00", p2[st:])
+        self.assertIn("%02d月%02d日".encode("gbk") + b"\x00", p2[st:])
+        self.assertIn("%s  %s  %02d月%02d日%02d时%02d分".encode("gbk") + b"\x00", p2[st:])
+        # Japanese debug message with kana & 時 must remain untouched
+        self.assertIn(debug_msg + b"\x00", p2[st:])
+
+    def test_bp_string_table_with_form_feed_allows_scrmsg_speaker_brackets(self) -> None:
+        # Mirror scrmsg._bp layout: bytecode ends with non-string control opcodes + NUL pad,
+        # followed by 【%s】 / 【%s】\n / standalone punctuation separated by '\x0c' (form feed)
+        # before later ASCII/Japanese strings.
+        bytecode = (
+            b"\x10\x00\x00\x00\x30\x29\x00\x00"
+            + b"\x00" * 8
+            + b"\x80\x9c\x10\x01\x1c\x07\x21\x11\x17"
+            + b"\x00" * 6
+        )
+        str_table = b"\x00".join(
+            [
+                "【%s】".encode("cp932"),
+                "【%s】\n".encode("cp932"),
+                "「".encode("cp932"),
+                "\u3000".encode("cp932"),
+                b"%c%s",
+                b"\n",
+                b"\x0c",
+                "」".encode("cp932"),
+                b"\x0c",
+                b"\n",
+                "メッセージ出力Ｘ座標".encode("cp932"),
+                b"sysprg.arc",
+            ]
+        ) + b"\x00\x00"
+        raw_bp = bytecode + str_table
+        st = _detect_bp_string_table_start(raw_bp)
+        self.assertEqual(st, len(bytecode))
+
+        patched, hits = patch_bp_sjis_punctuation(raw_bp)
+        # 2 compound speaker brackets (【%s】, 【%s】\n) + 3 standalone puncts (「, \u3000, 」)
+        self.assertEqual(hits, 5)
+        self.assertEqual(len(patched), len(raw_bp))
+        self.assertEqual(patched[:st], raw_bp[:st])
+        self.assertIn("【%s】".encode("gbk") + b"\x00", patched[st:])
+        self.assertIn("【%s】\n".encode("gbk") + b"\x00", patched[st:])
+        self.assertNotIn(b"\x81\x79", patched[st:])
+        self.assertNotIn(b"\x81\x7a", patched[st:])
+        self.assertIn("「".encode("gbk") + b"\x00", patched[st:])
+        self.assertIn("」".encode("gbk") + b"\x00", patched[st:])
+
+    def test_bp_wait_symbols_and_create_font_width_zeroing(self) -> None:
+        # 1. Standalone geometric wait/marker symbols in ._bp string table (scrmsg._bp ▼ = 81 A5 -> A8 8B)
+        bytecode = (
+            b"\x10\x00\x00\x00\x00\x01\x00\x00"
+            + b"\x00" * 8
+            + b"\x01\x04\x12\xec\x7e\x17\x00\x00"
+        )
+        syms = ["▼", "▽", "◆", "◇", "●", "○", "■", "□"]
+        str_table = b"\x00".join(ch.encode("cp932") for ch in syms) + b"\x00sysprg.arc\x00"
+        raw_bp = bytecode + str_table
+        st = _detect_bp_string_table_start(raw_bp)
+        self.assertEqual(st, len(bytecode))
+        patched_bp, hits = patch_bp_sjis_punctuation(raw_bp)
+        self.assertEqual(hits, len(syms))
+        self.assertEqual(len(patched_bp), len(raw_bp))
+        self.assertEqual(patched_bp[:st], raw_bp[:st])
+        self.assertIn(b"\xa8\x8b\x00", patched_bp[st:])  # ▼ in GBK
+        self.assertNotIn(b"\x81\xa5\x00", patched_bp[st:])
+
+        # 2. PE32 CreateFontW cWidth zeroing (Pattern A: push [esp+50h] before cmove; Pattern B: shr eax,1; push eax)
+        image_base = 0x00400000
+        text_va, text_raw, text_size = 0x1000, 0x0200, 0x0200
+        rdata_va, rdata_raw, rdata_size = 0x2000, 0x0400, 0x0200
+        buf = bytearray(rdata_raw + rdata_size)
+        buf[0:2] = b"MZ"
+        pe_off = 0x80
+        struct.pack_into("<I", buf, 0x3C, pe_off)
+        buf[pe_off : pe_off + 4] = b"PE\x00\x00"
+        struct.pack_into("<HH", buf, pe_off + 4, 0x014C, 2)
+        opt_sz = 0xE0
+        struct.pack_into("<HH", buf, pe_off + 20, opt_sz, 0x0102)
+        opt_off = pe_off + 24
+        struct.pack_into("<H", buf, opt_off, 0x010B)
+        struct.pack_into("<I", buf, opt_off + 28, image_base)
+        struct.pack_into("<II", buf, opt_off + 104, rdata_va, 40)
+        sec_off = opt_off + opt_sz
+        for idx, (name, va, rp, rs) in enumerate(
+            [(b".text", text_va, text_raw, text_size), (b".rdata", rdata_va, rdata_raw, rdata_size)]
+        ):
+            s = sec_off + idx * 40
+            buf[s : s + len(name)] = name
+            struct.pack_into("<IIII", buf, s + 8, rs, va, rs, rp)
+
+        iat_rva = rdata_va + 0x40
+        dll_rva = rdata_va + 0x80
+        struct.pack_into("<IIIII", buf, rdata_raw, iat_rva, 0, 0, dll_rva, iat_rva)
+        buf[rdata_raw + 0x80 : rdata_raw + 0x8A] = b"GDI32.dll\x00"
+        struct.pack_into("<I", buf, rdata_raw + 0x40, rdata_va + 0xA0)
+        raw_api = b"\x00\x00CreateFontW\x00"
+        buf[rdata_raw + 0xA0 : rdata_raw + 0xA0 + len(raw_api)] = raw_api
+        cfw_iat_va = image_base + iat_rva
+        call_cfw = b"\xff\x15" + struct.pack("<I", cfw_iat_va)
+
+        # Pattern A at text_raw + 0x10
+        pat_a = (
+            b"\xb8\x64\x00\x00\x00\x0f\x45\xc1\x50"  # mov eax,100; cmovne eax,ecx; push eax
+            + b"\x6a\x00"                            # push 0 (cEscapement)
+            + b"\xff\x74\x24\x50"                    # push [esp+50h] (cWidth) -> 6a 00 90 90
+            + b"\x0f\x44\x44\x24\x58"                # cmove eax, [esp+58h]
+            + b"\x50"                                # push eax (cHeight)
+            + call_cfw
+        )
+        # Pattern B at text_raw + 0x40
+        pat_b = (
+            b"\x6a\x00"                              # push 0 (cEscapement)
+            + b"\xd1\xe8\x50"                        # shr eax,1; push eax (cWidth=h/2) -> 6a 00 90
+            + b"\xff\x74\x24\x44"                    # push [esp+44h] (cHeight)
+            + call_cfw
+        )
+        buf[text_raw + 0x10 : text_raw + 0x10 + len(pat_a)] = pat_a
+        buf[text_raw + 0x40 : text_raw + 0x40 + len(pat_b)] = pat_b
+
+        patched_exe, report = patch_bgi_exe_gbk(bytes(buf), font_name="微软雅黑")
+        self.assertEqual(report["create_font_weight"], 1)
+        self.assertEqual(report["create_font_width"], 2)
+        # Verify Pattern A patched in-place and cmove untouched
+        a_off = text_raw + 0x10 + 9
+        self.assertEqual(patched_exe[a_off : a_off + 12], b"\x6a\x00\x6a\x00\x90\x90\x0f\x44\x44\x24\x58\x50")
+        # Verify Pattern B patched in-place and cHeight push untouched
+        b_off = text_raw + 0x40
+        self.assertEqual(patched_exe[b_off : b_off + 9], b"\x6a\x00\x6a\x00\x90\xff\x74\x24\x44")
+
+    def test_bgi_font_preset_resolution_and_mcp_inject_passthrough(self) -> None:
+        from unittest.mock import MagicMock, patch
+        from adapters.adv.bgi_native import DEFAULT_BGI_FONT_NAME, resolve_bgi_font_name
+        from core.models import ValidationReport
+        from mcp_app.mcp_server import GameLocMcpServer
+
+        # 1. Preset key -> real Chinese GDI system font name mapping
+        self.assertEqual(resolve_bgi_font_name(), DEFAULT_BGI_FONT_NAME)
+        self.assertEqual(resolve_bgi_font_name(font_preset="ms_yahei"), "微软雅黑")
+        self.assertEqual(resolve_bgi_font_name(font_preset="simhei"), "黑体")
+        self.assertEqual(resolve_bgi_font_name(font_preset="simsun"), "宋体")
+        self.assertEqual(resolve_bgi_font_name(font_preset="custom", font_custom="方正准圆_GBK"), "方正准圆_GBK")
+        self.assertEqual(resolve_bgi_font_name(font_preset="custom", font_custom=""), DEFAULT_BGI_FONT_NAME)
+        # Guard against English preset key leaking into font_name directly
+        self.assertEqual(resolve_bgi_font_name(font_name="simhei"), "黑体")
+        self.assertEqual(resolve_bgi_font_name(font_name="simsun"), "宋体")
+        self.assertEqual(resolve_bgi_font_name(font_name="none"), DEFAULT_BGI_FONT_NAME)
+
+        # 2. Panel HTML exposes bgi_native single-font selector with 宋体 option & preset map
+        panel_path = Path(__file__).resolve().parent.parent / "mcp_app" / "panel.html"
+        panel_html = panel_path.read_text(encoding="utf-8")
+        self.assertIn('"bgi_native"', panel_html)
+        self.assertIn('<option value="simsun">', panel_html)
+        self.assertIn("resolveBgiSystemFontName", panel_html)
+
+        # 3. MCP tool_app_inject_patch passes resolved Chinese font_name into bgi_native.inject()
+        from core.models import ProjectManifest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws_dir = Path(tmp) / "ws"
+            ws = GameWorkspace(ws_dir)
+            ws.save_manifest(
+                ProjectManifest(
+                    project_name="bgi_font_test",
+                    game_dir=str(tmp),
+                    adapter_name="bgi_native",
+                    engine_family="bgi",
+                )
+            )
+
+            captured_opts = []
+
+            class _FakeAdapter:
+                name = "bgi_native"
+
+                def inject(self, workspace, translated_docs, options=None):
+                    captured_opts.append(options)
+                    return []
+
+            fake_reg = MagicMock()
+            fake_reg.get.return_value = _FakeAdapter()
+            srv = GameLocMcpServer(
+                plugin_root=Path(__file__).resolve().parent.parent,
+                data_dir=Path(tmp) / "data",
+            )
+
+            with patch("mcp_app.mcp_server.validate_workspace", return_value=(ValidationReport(ok=True), {})), \
+                 patch("mcp_app.mcp_server.create_default_registry", return_value=fake_reg), \
+                 patch.object(srv, "_build_dashboard", return_value={}):
+                srv.tool_app_inject_patch({
+                    "workspace": str(ws_dir),
+                    "background": False,
+                    "rpg_font_preset": "simhei",
+                    "rpg_font_custom": "",
+                })
+                self.assertEqual(len(captured_opts), 1)
+                self.assertEqual(captured_opts[-1].extra.get("font_name"), "黑体")
+
+                # Manifest persists chosen preset so subsequent calls without args reuse it
+                mf = ws.load_manifest()
+                self.assertEqual(mf.adapter_meta.get("rpg_font", {}).get("preset"), "simhei")
+                self.assertEqual(mf.adapter_meta.get("rpg_font", {}).get("font_name"), "黑体")
+
+                # Custom font passthrough
+                srv.tool_app_inject_patch({
+                    "workspace": str(ws_dir),
+                    "background": False,
+                    "rpg_font_preset": "custom",
+                    "rpg_font_custom": "霞鹜文楷",
+                })
+                self.assertEqual(captured_opts[-1].extra.get("font_name"), "霞鹜文楷")
+
+    def test_patch_bgi_exe_disables_utf8_autodetect_for_gbk_collisions(self) -> None:
+        """
+        Regression test for GBK/UTF-8 2-byte collision (e.g. '石头' = CA AF CD B7 -> U+02AF U+0377):
+        patch_bgi_exe_gbk must keep 0xFA41+936=65001 for 3-byte UTF-8 CJK Windows paths while
+        tightening both detect_encoding and detect_char_utf8 lead-byte floor from 0xC2 -> 0xE0.
+        """
+        image_base = 0x00400000
+        text_va, text_raw, text_size = 0x1000, 0x200, 0x400
+        rdata_va, rdata_raw, rdata_size = 0x2000, 0x600, 0x200
+        buf = bytearray(0x800)
+        buf[0:2] = b"MZ"
+        pe_off = 0x80
+        struct.pack_into("<I", buf, 0x3C, pe_off)
+        buf[pe_off : pe_off + 4] = b"PE\x00\x00"
+        struct.pack_into("<HH", buf, pe_off + 4, 0x014C, 2)
+        opt_sz = 0xE0
+        struct.pack_into("<HH", buf, pe_off + 20, opt_sz, 0x0102)
+        opt_off = pe_off + 24
+        struct.pack_into("<H", buf, opt_off, 0x010B)
+        struct.pack_into("<I", buf, opt_off + 28, image_base)
+        struct.pack_into("<II", buf, opt_off + 104, rdata_va, 40)
+        sec_off = opt_off + opt_sz
+        for idx, (name, va, rp, rs) in enumerate(
+            [(b".text", text_va, text_raw, text_size), (b".rdata", rdata_va, rdata_raw, rdata_size)]
+        ):
+            s = sec_off + idx * 40
+            buf[s : s + len(name)] = name
+            struct.pack_into("<IIII", buf, s + 8, rs, va, rs, rp)
+
+        iat_rva = rdata_va + 0x40
+        dll_rva = rdata_va + 0x80
+        struct.pack_into("<IIIII", buf, rdata_raw, iat_rva, 0, 0, dll_rva, iat_rva)
+        buf[rdata_raw + 0x80 : rdata_raw + 0x8D] = b"KERNEL32.dll\x00"
+        struct.pack_into("<I", buf, rdata_raw + 0x40, rdata_va + 0xA0)
+        raw_api = b"\x00\x00MultiByteToWideChar\x00"
+        buf[rdata_raw + 0xA0 : rdata_raw + 0xA0 + len(raw_api)] = raw_api
+        mb_iat_va = image_base + iat_rva
+        call_mb = b"\xff\x15" + struct.pack("<I", mb_iat_va)
+
+        # Whole-string detect_encoding at text_raw + 0x10
+        det_off = text_raw + 0x10
+        det_body = b"\x55\x8b\xec" + b"\x90" * 16 + b"\x3c\x80\x72\x0b\x3c\xc2\x73\x07\x33\xc0\xc3"
+        buf[det_off : det_off + len(det_body)] = det_body
+
+        # Caller mb_to_wide_auto at text_raw + 0x60 calling det_off
+        call_off = text_raw + 0x60
+        rel32 = det_off - (call_off + 5)
+        caller = (
+            b"\xe8" + struct.pack("<i", rel32)
+            + b"\x83\xc4\x04"                    # add esp, 4
+            + b"\xf7\xd8\x1b\xf6"                # neg eax; sbb esi, esi
+            + b"\x81\xe6\x45\xfa\x00\x00"        # and esi, 0xFA45 -> 0xFA41
+            + b"\x81\xc6\xa4\x03\x00\x00"        # add esi, 932 -> 936
+            + b"\x56" + call_mb
+        )
+        buf[call_off : call_off + len(caller)] = caller
+
+        # Per-char detect_char_utf8 at text_raw + 0x100
+        cdet_off = text_raw + 0x100
+        cdet = b"\x3c\x80\x73\x08\x5f\xb8\x00\x00\x00\x80\x5e\xc3\x3c\xc2\x72\x40"
+        buf[cdet_off : cdet_off + len(cdet)] = cdet
+
+        patched, report = patch_bgi_exe_gbk(bytes(buf), font_name="黑体")
+        self.assertEqual(report["mbtowc_cp932"], 1)
+        self.assertEqual(report["utf8_2byte_disabled"], 2)
+        # 1. Branchless selector keeps 0xFA41 + 936 = 65001 for 3-byte UTF-8 paths
+        self.assertIn(b"\x81\xe6\x41\xfa\x00\x00\x81\xc6\xa8\x03\x00\x00", patched)
+        # 2. detect_encoding lead-byte floor tightened 0xC2 -> 0xE0
+        self.assertIn(b"\x3c\x80\x72\x0b\x3c\xe0\x73\x07", patched)
+        # 3. detect_char_utf8 lead-byte floor tightened 0xC2 -> 0xE0
+        self.assertIn(b"\x3c\x80\x73\x08\x5f\xb8\x00\x00\x00\x80\x5e\xc3\x3c\xe0", patched)
+
+    def test_detect_string_table_start_ignores_control_byte_bytecode_words(self) -> None:
+        """
+        Regression test for yak01011 / yak08150: a bytecode 0x03 (OP_PUSH_STR/OFFSET)
+        pointing to an earlier opcode word (e.g. 0x00000005 or 0x00000001 or 0x00000020)
+        must NOT drag _detect_string_table_start into the code section.
+        """
+        from adapters.adv.bgi_bsi import (
+            OP_DISPLAY_TEXT,
+            OP_PUSH_STR,
+            _detect_string_table_start,
+            is_headerless_bgi_script,
+            parse_bgi_events,
+        )
+
+        # Build a headerless BGI v1 script where:
+        # - 0x00: prologue 0x10
+        # - 0x04..0x0b: 0x03 -> 0x14 (which holds opcode 0x00000005, i.e. b"\x05\x00\x00\x00")
+        # - 0x0c..0x13: 0x03 -> 0x18 (which holds opcode 0x00000020, i.e. b"\x20\x00\x00\x00")
+        # - 0x14: 0x00000005
+        # - 0x18: 0x00000020
+        # - 0x1c..0x2f: real narration OP_DISPLAY_TEXT pointing to string table at 0x30
+        str_off = 0x30
+        code = struct.pack(
+            "<IIIIIIIIIIII",
+            0x10,            # 0x00 prologue
+            OP_PUSH_STR,     # 0x04 false push_str pointing to 0x14 (0x05)
+            0x14,            # 0x08
+            OP_PUSH_STR,     # 0x0c false push_str pointing to 0x18 (0x20 00 00 00)
+            0x18,            # 0x10
+            0x05,            # 0x14 control byte opcode
+            0x20,            # 0x18 single ASCII byte + 3 NULs opcode
+            0x00,            # 0x1c narration marker p4=0
+            0x00,            # 0x20 narration marker p3=0
+            OP_PUSH_STR,     # 0x24 real OP_PUSH_STR
+            str_off,         # 0x28 -> 0x30
+            OP_DISPLAY_TEXT, # 0x2c
+        )
+        assert len(code) == str_off
+        script = code + "麻衣がいつも練習してるのはこのあたりだけど……".encode("cp932") + b"\x00"
+
+        self.assertEqual(_detect_string_table_start(script, 0), str_off)
+        self.assertTrue(is_headerless_bgi_script(script))
+        events = parse_bgi_events(script)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].text_jp, "麻衣がいつも練習してるのはこのあたりだけど……")
+
+    def test_bp_logwnd_ui_labels_and_book_brackets_inplace(self) -> None:
+        """logwnd._bp 選択肢/マップ画面 and 《%s》 must patch in-place to GBK without shifting offsets."""
+        from adapters.adv.bgi_native import patch_bp_sjis_punctuation, patch_bp_ui_labels
+
+        header = b"\x01\x00\x00\x00" * 8
+        str_tbl = (
+            b"sysprg.arc\x00"
+            + "選択肢".encode("cp932") + b"\x00"
+            + "選択肢".encode("cp932") + b"\x00"
+            + "マップ画面".encode("cp932") + b"\x00"
+            + "《%s》".encode("cp932") + b"\x00"
+        )
+        raw_bp = header + str_tbl
+
+        patched, p_hits = patch_bp_sjis_punctuation(raw_bp)
+        self.assertEqual(p_hits, 1)
+        self.assertEqual(len(patched), len(raw_bp))
+        self.assertIn("《%s》".encode("gbk") + b"\x00", patched)
+
+        patched, ui_hits = patch_bp_ui_labels(patched, "logwnd._bp")
+        self.assertEqual(ui_hits, 3)
+        self.assertEqual(len(patched), len(raw_bp))
+        self.assertEqual(patched[:len(header)], header)
+        self.assertIn("选项".encode("gbk") + b"\x00\x00\x00", patched)
+        self.assertIn("地图画面".encode("gbk") + b"\x00\x00\x00", patched)
+        self.assertNotIn("選択肢".encode("cp932"), patched)
+        self.assertNotIn("マップ画面".encode("cp932"), patched)
 
 
 if __name__ == "__main__":

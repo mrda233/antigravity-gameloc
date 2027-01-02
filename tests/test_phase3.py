@@ -112,10 +112,10 @@ def _extract_anchor_block(user_prompt: str) -> str:
 
 
 def _simple_translate(block: str) -> str:
-    out = block.replace("ポーション", "治疗药水")
+    out = block.replace("ポーションを", "治疗药水").replace("ポーション", "治疗药水")
     out = out.replace("始まりの村", "初始之村")
     out = out.replace("森の入口", "森林入口")
-    out = out.replace("回復する。", "点恢复。")
+    out = out.replace("HPを", "HP").replace("回復する。", "点恢复。")
     out = out.replace("個あげるよ！", "个给你！")
     out = out.replace("この先は危険だぞ！", "前面很危险哦！")
     out = out.replace("もらう", "收下").replace("断る", "拒绝")

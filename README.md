@@ -17,8 +17,8 @@
 - **自动引擎探测与后端锁定**：按优先级与置信度自动识别游戏引擎，并在 `manifest.json` 锁定「谁提取谁回封」，防止跨适配器误写。
 - **`[#0001]` 锚点双线编解码**（`core/ir_codec.py`）：`03_to_translate/`（原文本线）与 `04_translated/`（译文定稿线）分离，支持多行正文、只读说话人/字段展示前缀与安全剥离。
 - **回封前硬校验熔断器**（`core/validator.py` + `core/token_guard.py`）：回封前自动检查缺文件、漏锚点、重复/未知锚点、空译文、控制符计数（`adv` / `rpg` / `unity` 三套规则）与目标编码兼容性（内置 `sanitize_for_target_encoding()` 对 `∃`/`♪` 等 CP932 独有符号自动归一与原文兜底），任一硬错误即熔断拦截写盘。
-- **双通道中文字体注入**：支持独立配置**主字体（UI，默认思源黑体 `Noto Sans SC`）**与**正文字体（默认思源宋体 `Noto Serif SC`）**，两侧均支持**「不注入（保留游戏原字体）」**（单侧不注入仅替换另一侧；两侧都不注入时自动取消勾选并置灰禁用注入按钮）；工作台对所有引擎常驻展示，未适配引擎自动置灰提示，目前已适配 `rpgmaker_rgss3`（`Main` 脚本前插入）、`rpgmaker_mv_mz`（`gamefont.css`/`game.css`）与双字体 `artemis_pfs`（独立 `.pfs.098` 覆盖包）。
-- **老式 ADV 引擎免转区（免 LE）GBK 补丁**：对硬编码 Shift-JIS 的 Win32 老引擎（Studio Mebius、Lucifen、Eushully AGE/SYS4、TEATIME、BGI 原生等），回封时自动产出修补后的 `.exe` 到 `05_patch_output/`（字符集 `0x80/0x01→0x86`、CRT `setlocale`、`MultiByteToWideChar`/`WideCharToMultiByte` 代码页 `932→936`、中文字体与越界兜底、双字节/半角片假名范围判定放宽、窗口标题局部修补），无需 Locale Emulator 即可原生清晰显示简体中文；其中 `bgi_native` 已同时覆盖 **32 位（PE32）与 64 位（PE32+ x64 RIP-relative IAT）** 日版原生 BGI/Ethornell 引擎（含 `._bp` 系统字体/UI 字符串安全修补与 `display／internal` 说话人拆分保护）。
+- **双通道中文字体注入**：支持独立配置**主字体（UI，默认思源黑体 `Noto Sans SC`）**与**正文字体（默认思源宋体 `Noto Serif SC`）**，两侧均支持**「不注入（保留游戏原字体）」**（单侧不注入仅替换另一侧；两侧都不注入时自动取消勾选并置灰禁用注入按钮）；工作台对所有引擎常驻展示，未适配引擎自动置灰提示，目前已适配 `rpgmaker_rgss3`（`Main` 脚本前插入）、`rpgmaker_mv_mz`（`gamefont.css`/`game.css`）、双字体 `artemis_pfs`（独立 `.pfs.098` 覆盖包）以及 `bgi_native`（支持在面板直接选择系统字体如微软雅黑/黑体/宋体或自定义字体名写入补丁）。
+- **老式 ADV 引擎免转区（免 LE）GBK 补丁**：对硬编码 Shift-JIS 的 Win32 老引擎（Studio Mebius、Lucifen、Eushully AGE/SYS4、TEATIME、BGI 原生等），回封时自动产出修补后的 `.exe` 到 `05_patch_output/`（字符集 `0x80/0x01→0x86`、CRT `setlocale`、`MultiByteToWideChar`/`WideCharToMultiByte` 代码页 `932→936`、中文字体与越界兜底、双字节/半角片假名范围判定放宽、窗口标题局部修补），无需 Locale Emulator 即可原生清晰显示简体中文；其中 `bgi_native` 已同时覆盖 **32 位（PE32）与 64 位（PE32+ x64 RIP-relative IAT）** 日版原生 BGI/Ethornell 引擎，现已支持**老版 BGI v1 无头字节码（含 `0x09` 选项指令）**、PE32 `g_default_codepage` 修补、UTF-8 2 字节检测收紧（`0xC2→0xE0`，消除 GBK 碰撞误判同时保留 3 字节日/中文路径）、`CreateFontW` 字宽 `cWidth` 清零防拉伸、`.rsrc` 对话框保护、`._bp` 全量 UI 标签/复合括号/等待光标原位汉化、`display／internal` 说话人拆分保护，以及基于 `ipl._bp` 倒序挂包的 **4 文件无损双版本共存方案**。
 - **纯 Python Kirikiri2 / KrKrZ 支持（`kirikiri_xp3`）**：零依赖实现 XP3 v1/v2 双向读写与增量 `patch.xp3`（自动避让 `patch2.xp3`）打包，兼容引号感知 KAG/KAGEx `.ks` 解析与原编码/换行无损写回；遇加密包自动标识 `needs_krkrextract=True` 并提供 KrkrExtract 引导解包。
 - **SoftDenchi 安全 SJIS 隧道 + UIF 目录级字体劫持**（`pjadv`）：针对带加密壳严禁改动主程序的 Shift-JIS 引擎，零第三方依赖纯 Python 生成 CP932 供体隧道字库 `.ttf` 与 `uif_config.json`，并自动随包复制 `assets/uif/winmm.dll`，不碰 `.exe`/`main.bin`、不装系统字体、不改注册表即可正文/LOG/选项全显示简体中文。
 - **预览/全量双模式回封与安全部署回滚**（`core/deployer.py`）：支持**生成预览补丁**（仅回封已译文档快速验机）与**生成全量补丁**，KPI 实时标识补丁类型；部署前支持预演（Dry-run），自动备份至 `06_game_backup/`，面板支持**回滚上次**、**还原原版**（回到最初原始备份）以及历史备份列表**按任意快照单独回滚**，并**前后端双重保护最开始的原始备份与当前最新备份不可删除**。
@@ -47,7 +47,7 @@
      - 单块重翻含手工修正时弹出三态确认（`保留 | 覆盖 | 取消`）；编辑弹窗禁用点击遮罩层与编辑态误按 `Esc` 关闭。
 5. **Stage 4 — 双模型精校与硬伤护栏**（`pipeline/runner.py`）：
    - 支持**数据库校对**（默认开启，先于正文执行）与**正文校对**独立开关与单步重跑；挑刺模型 + 终审模型双阶段复核，精简校对提示词（正文仅注入人设口吻 + 动态术语 + 硬伤规则；数据库剥离文学润色并附跨条对照证据与字段类型）；
-   - Python 回写校验闸门拦截控制符损坏、双写说话人、JSON 转义丢失、空转 `before==after` 与术语回退；支持无损回退与审计报告导出。
+   - Python 回写校验闸门拦截控制符损坏、双 `【说话人】` 标签、多行中日混排/重复行、Markdown 链接幻觉、JSON 转义丢失、空转 `before==after` 与术语回退；支持无损回退与审计报告导出，全量自动化单测回归已扩充至 **166 项**。
 
 ---
 
@@ -57,7 +57,7 @@
 
 | 类别 | 已注册适配器（按优先级） |
 | :--- | :--- |
-| **纯 Python 原生 ADV** | `bgi_bsi`（BGI/Ethornell Steam `._bsi`）、`bgi_native`（日版原生 BGI/Ethornell 32/64 位）、`kirikiri_xp3`（Kirikiri2/KrKrZ `.xp3`/`.ks`）、`eushully_sys4`（Eushully AGE/SYS4）、`miris_daf`（Studio Mebius DAF/SNR）、`tyrano_asar`（TyranoScript）、`lucifen_lpk`（Lucifen LPK1/SOB0）、`artemis_pfs`（Artemis Engine `pf8` `.pfs`/`.ast`）、`teatime_lovedeath`（TEATIME 3D ADV）、`pjadv`（PJADV / Pajamas Soft，含 SoftDenchi 安全 + SJIS 隧道 + UIF 自动打包） |
+| **纯 Python 原生 ADV** | `bgi_bsi`（BGI/Ethornell Steam `._bsi`）、`bgi_native`（日版原生 BGI/Ethornell 32/64 位，含老版 BGI v1 无头脚本）、`kirikiri_xp3`（Kirikiri2/KrKrZ `.xp3`/`.ks`）、`eushully_sys4`（Eushully AGE/SYS4）、`miris_daf`（Studio Mebius DAF/SNR）、`tyrano_asar`（TyranoScript）、`lucifen_lpk`（Lucifen LPK1/SOB0）、`artemis_pfs`（Artemis Engine `pf8` `.pfs`/`.ast`）、`teatime_lovedeath`（TEATIME 3D ADV）、`pjadv`（PJADV / Pajamas Soft，含 SoftDenchi 安全 + SJIS 隧道 + UIF 自动打包） |
 | **纯 Python 原生 RPG** | `rpgmaker_rgss3`（RPG Maker VX Ace）、`avarice_dungeon`（RPG Maker MV + `rr_cs.js` `.x` 表）、`rpgmaker_mv_mz`（RPG Maker MV/MZ）、`unity_assets`（Unity 静态资产直改：UnityFS / TextAsset / UGUI / Mono DLL `#US`）、`unity_xunity`（Unity XUnity） |
 | **外置 CLI 桥接** | `msgtool`（Kirikiri/Artemis/CatSystem2/Majiro/WillPlus）、`vntextpatch`（RealLive/Siglus/AdvHD） |
 

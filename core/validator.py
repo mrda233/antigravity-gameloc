@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from typing import Dict, List, Optional, Tuple
 
@@ -9,6 +10,16 @@ from .ir_codec import extract_unit_text, parse_anchored_text
 from .models import DocumentIR, ValidationIssue, ValidationReport
 from .token_guard import diff_tokens
 from .workspace import GameWorkspace
+
+# Hallucinated Markdown image/link or raw URL absent from source text.
+MARKDOWN_URL_POLLUTION_RE = re.compile(
+    r"(?:https?://|!\[[^\]]*\]\([^)]*\)|\[[^\]]+\]\(\s*https?://[^)]*\))",
+    re.IGNORECASE,
+)
+
+# Residual Japanese Hiragana / Katakana (including isolated sokuon `っ`/`ッ`,
+# katakana prolonged sound mark `ー`, and halfwidth katakana).
+RESIDUAL_KANA_RE = re.compile(r"[\u3040-\u309F\u30A0-\u30FF\uFF66-\uFF9F]+")
 
 # CP932 / Unicode symbols commonly preserved from Japanese VNs that are absent in GBK.
 _GBK_COMPAT_TRANS = str.maketrans(
@@ -174,6 +185,35 @@ def validate_document(
                     rel_path=doc.rel_txt_path,
                     uid=unit.uid,
                     message=f"锚点 [#{unit.uid}] 控制符不一致：{'；'.join(parts)}。",
+                )
+            )
+
+        # Markdown / URL hallucination check (hard error -> blocks & triggers retry)
+        if MARKDOWN_URL_POLLUTION_RE.search(cleaned) and not MARKDOWN_URL_POLLUTION_RE.search(unit.source):
+            bad_hits = MARKDOWN_URL_POLLUTION_RE.findall(cleaned)[:3]
+            issues.append(
+                ValidationIssue(
+                    severity="error",
+                    code="MARKDOWN_URL_POLLUTION",
+                    doc_id=doc.doc_id,
+                    rel_path=doc.rel_txt_path,
+                    uid=unit.uid,
+                    message=f"锚点 [#{unit.uid}] 译文包含原文不存在的 Markdown/URL 幻觉污染：{bad_hits}。",
+                )
+            )
+
+        # Residual Japanese kana warning (deterministic alert; excludes legal leading 【speaker】 already stripped)
+        kana_hits = RESIDUAL_KANA_RE.findall(cleaned)
+        if kana_hits:
+            sample_kana = list(dict.fromkeys(kana_hits))[:5]
+            issues.append(
+                ValidationIssue(
+                    severity="warning",
+                    code="RESIDUAL_KANA",
+                    doc_id=doc.doc_id,
+                    rel_path=doc.rel_txt_path,
+                    uid=unit.uid,
+                    message=f"锚点 [#{unit.uid}] 译文正文残留日文假名/长音/促音：{sample_kana}。",
                 )
             )
 

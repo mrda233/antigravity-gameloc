@@ -30,6 +30,7 @@ if str(PLUGIN_ROOT_DEFAULT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT_DEFAULT))
 
 from adapters.adv.artemis_pfs import patch_artemis_workspace_font  # noqa: E402
+from adapters.adv.bgi_native import resolve_bgi_font_name  # noqa: E402
 from adapters.registry import create_default_registry  # noqa: E402
 from adapters.rpg.rpgmaker_mv_mz import patch_mv_mz_workspace_font  # noqa: E402
 from adapters.rpg.rpgmaker_rgss import (  # noqa: E402
@@ -1053,8 +1054,39 @@ class GameLocMcpServer:
         background = bool(args.get("background", False))
         output_name = args.get("output_name") or None
         inject_extra: Dict[str, Any] = {"partial": partial}
+        bgi_font_meta: Optional[Dict[str, Any]] = None
         if args.get("font_name"):
             inject_extra["font_name"] = str(args.get("font_name")).strip()
+        if manifest.adapter_name == "bgi_native":
+            bgi_preset = str(args.get("rpg_font_preset") or args.get("rpg_ui_font_preset") or "").strip()
+            bgi_custom = str(args.get("rpg_font_custom") or args.get("rpg_ui_font_custom") or "").strip()
+            saved_rf = (
+                manifest.adapter_meta.get("rpg_font")
+                if isinstance(manifest.adapter_meta, dict) and isinstance(manifest.adapter_meta.get("rpg_font"), dict)
+                else {}
+            )
+            if not bgi_preset and not args.get("font_name") and saved_rf:
+                bgi_preset = str(saved_rf.get("preset") or saved_rf.get("ui_preset") or "").strip()
+                bgi_custom = str(saved_rf.get("custom") or saved_rf.get("ui_custom") or "").strip()
+            resolved_bgi_font = resolve_bgi_font_name(
+                font_name=args.get("font_name"),
+                font_preset=bgi_preset,
+                font_custom=bgi_custom,
+            )
+            inject_extra["font_name"] = resolved_bgi_font
+            if bgi_preset:
+                inject_extra["rpg_font_preset"] = bgi_preset
+            if bgi_custom:
+                inject_extra["rpg_font_custom"] = bgi_custom
+            if bgi_preset or args.get("font_name"):
+                bgi_font_meta = {
+                    "enabled": True,
+                    "preset": bgi_preset or "ms_yahei",
+                    "custom": bgi_custom,
+                    "ui_preset": bgi_preset or "ms_yahei",
+                    "ui_custom": bgi_custom,
+                    "font_name": resolved_bgi_font,
+                }
         if manifest.adapter_name in ("rpgmaker_rgss3", "rpgmaker_mv_mz", "artemis_pfs"):
             if "rpg_font_enable" in args:
                 inject_extra["rpg_font_enable"] = bool(args.get("rpg_font_enable"))
@@ -1134,6 +1166,8 @@ class GameLocMcpServer:
                 mf_after = ws.load_manifest()
                 mf_after.stats["last_patch_mode"] = "preview" if partial else "full"
                 mf_after.stats["last_patch_docs_count"] = len(translated_docs)
+                if bgi_font_meta is not None:
+                    mf_after.adapter_meta["rpg_font"] = bgi_font_meta
                 ws.save_manifest(mf_after)
             except Exception:
                 pass
@@ -3306,7 +3340,7 @@ class GameLocMcpServer:
             {"name": "app_detect_game", "title": "Detect Game", "description": "App-only engine detector.", "inputSchema": {"type": "object", "properties": {"game_dir": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_extract_game", "title": "Extract Game", "description": "App-only text extractor with smart clean_mode (extract_only / full_reset / none) and deployment/job guards.", "inputSchema": {"type": "object", "properties": {"game_dir": {"type": "string"}, "workspace": {"type": "string"}, "adapter": {"type": "string"}, "merge_h": {"type": "boolean"}, "clean_ruby": {"type": "boolean"}, "game_title": {"type": "string"}, "clean_mode": {"type": "string", "enum": ["none", "extract_only", "full_reset"]}, "force": {"type": "boolean"}}}, "_meta": app_only},
             {"name": "app_validate_workspace", "title": "Validate Workspace", "description": "App-only validator.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "allow_empty": {"type": "boolean"}}}, "_meta": app_only},
-            {"name": "app_inject_patch", "title": "Inject Patch", "description": "App-only patch injector.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "workspace": {"type": "string"}, "output_name": {"type": "string"}, "allow_empty": {"type": "boolean"}, "partial": {"type": "boolean"}, "background": {"type": "boolean"}, "rpg_font_enable": {"type": "boolean"}, "rpg_font_preset": {"type": "string"}, "rpg_font_custom": {"type": "string"}}}, "_meta": app_only},
+            {"name": "app_inject_patch", "title": "Inject Patch", "description": "App-only patch injector.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "workspace": {"type": "string"}, "output_name": {"type": "string"}, "allow_empty": {"type": "boolean"}, "partial": {"type": "boolean"}, "background": {"type": "boolean"}, "font_name": {"type": "string"}, "rpg_font_enable": {"type": "boolean"}, "rpg_font_preset": {"type": "string"}, "rpg_font_custom": {"type": "string"}}}, "_meta": app_only},
             {"name": "app_deploy_patch", "title": "Deploy Patch", "description": "App-only patch deployer.", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "target": {"type": "string"}, "dry_run": {"type": "boolean"}}}, "_meta": app_only},
             {"name": "app_rollback_patch", "title": "Rollback Patch", "description": "App-only backup rollback (latest, specific backup_id, or initial original game state).", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "backup_id": {"type": "string"}, "to_initial": {"type": "boolean"}}}, "_meta": app_only},
             {"name": "app_delete_backup", "title": "Delete Backup", "description": "App-only historical backup deletion (protects initial and latest backups).", "inputSchema": {"type": "object", "properties": {"workspace": {"type": "string"}, "backup_id": {"type": "string"}}}, "_meta": app_only},

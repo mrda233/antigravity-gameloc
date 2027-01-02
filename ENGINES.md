@@ -11,7 +11,7 @@
 | Priority | 适配器名 | 引擎族 | 模块路径 | 实机验证代表作 |
 | :---: | :--- | :---: | :--- | :--- |
 | `10` | `bgi_bsi` | `adv` | `adapters/adv/bgi_bsi.py` | 《巧克甜恋2》（Amairo Chocolate 2） |
-| `11` | `bgi_native` | `adv` | `adapters/adv/bgi_native.py` | 《ジュエリー・ハーツ・アカデミア》（32 位）、《恋と魔法のティーパーティー 体験版》（64 位） |
+| `11` | `bgi_native` | `adv` | `adapters/adv/bgi_native.py` | 《ジュエリー・ハーツ・アカデミア》（32 位）、《恋と魔法のティーパーティー 体験版》（64 位）、《夜明け前より瑠璃色な - Brighter than dawning blue》（老版 BGI v1 / PE32，271 文档 / 78,180 条，双版本共存独立包） |
 | `15` | `rpgmaker_rgss3` | `rpg` | `adapters/rpg/rpgmaker_rgss.py` | 《Fall in Labyrinth》《风巢之门》 |
 | `17` | `kirikiri_xp3` | `adv` | `adapters/adv/kirikiri_xp3.py` | Kirikiri2 / KrKrZ（未加密 `.xp3` 与 KrkrExtract 解包 `.ks`） |
 | `18` | `eushully_sys4` | `adv` | `adapters/adv/eushully_sys4.py` | 《天冥のコンキスタ》（天冥的征服者） |
@@ -195,16 +195,23 @@
 ---
 
 ### 9. `bgi_native` — 日版原生 BGI / Ethornell（32 位 & 64 位，ADV）
-- **实机验证**：《ジュエリー・ハーツ・アカデミア》（32 位 `jeweha.exe`）、《恋と魔法のティーパーティー 体験版》（64 位 `koitea.exe`）。
+- **实机验证**：《ジュエリー・ハーツ・アカデミア》（32 位 `jeweha.exe`）、《恋と魔法のティーパーティー 体験版》（64 位 `koitea.exe`）、《夜明け前より瑠璃色な - Brighter than dawning blue》（老版 BGI v1 / PE32，271 文档 / 78,180 条，4 文件无损双版本共存独立包）。
 - **底层格式与回封**：
-  - 直接解析 `BURIKO ARC20` + `DSC 1.00` + `BurikoCompiledScriptVer1.00` 字节码，探测与索引阶段头部直探，避免将音视频大包读入内存。
+  - 直接解析 `BURIKO ARC20` / `PackFile` + `DSC 1.00` + `BurikoCompiledScriptVer1.00` 及**老版 BGI v1 无头脚本**（无 `BurikoCompiledScriptVer1.00` 魔数头，`code_start = 0`，选项指令为 `OP_STORE_CHOICE_V1 = 0x09` / `OP_SELECT_V1 = 0x164`），探测与索引阶段头部直探，避免将音视频大包读入内存；工作台已接入单字体选择器（支持默认微软雅黑、黑体、宋体及自定义系统字体名，并通过 `BGI_FONT_PRESET_MAP` 映射为真实中文 GDI 字体名）。
   - 脚本回封采用**末尾无损追加**：将 GBK 译文追加到脚本字节流末尾，原地仅重写对应 `OP_PUSH_STR` 的 4 字节偏移并重新打包有改动的 `.arc`（未改动包不输出，支持 `partial=True` 预览补丁）。
-  - **PE32（x86）与 PE32+（x64 RIP-relative IAT）双架构免转区 GBK 补丁**：覆盖 `CreateFontA/W` 字符集（`0x80/0x01 → 0x86`）与字重（`FW_THIN 100 → FW_NORMAL 400`，防止微软雅黑被映射为 Light 细体）、`MultiByteToWideChar` / `WideCharToMultiByte` 代码页 `932 → 936`（保留 UTF-8 `65001` 分支）、Shift-JIS 首字节判定放宽（含 MSVC x64 优化形态）、CP932 与 UTF-16LE（含 `DIALOG` 资源段）日文字体名原位替换，以及 `system.arc` / `sysprg.arc` 内 `._bp` 字体名与系统提示词原位修补。
+  - **PE32（x86）与 PE32+（x64 RIP-relative IAT）双架构免转区 GBK 补丁**：
+    - 覆盖 `CreateFontA/W` 字符集（`0x80/0x01 → 0x86`）、字重（`FW_THIN 100 → FW_NORMAL 400`，防止微软雅黑被映射为 Light 细体）与 **PE32 `CreateFontW` 字宽 `cWidth` 清零**（消除 `cHeight / 2` 硬编码导致的字体拉扁）；
+    - `MultiByteToWideChar` / `WideCharToMultiByte` 代码页 `932 → 936`：PE32 `WideCharToMultiByte` 扫描窗扩至 `hit - 96` 并同步修补 `g_default_codepage`（`.text` 立即数 + `.data` 初始值）双改 `932 → 936`（根治 `ipl._bp IP=$000007AE` 闪退）；
+    - **UTF-8 / GBK 2 字节碰撞误判修复**：保留无分支选择器 `and esi, 0xFA41; add esi, 936`（`= 65001`，保障含日/中文的游戏安装目录经 `GetModuleFileNameW` 转 3 字节 UTF-8 路径正常读取，避免全禁导致 `[ system.chs : ipl._bp ]` 启动报错），同时将整串检测 `detect_encoding`（`0x09ff30`）与逐字检测 `detect_char_utf8`（`0x0a0240`）的首字节下限由 `cmp al, 0xC2` 收紧为 `cmp al, 0xE0`（`utf8_2byte_disabled`），彻底拒掉 2 字节 UTF-8 误判（根治「石头」GBK `CA AF CD B7` 被误解为 UTF-8 `U+02AF`/`U+0377` 显示 `□□`）；
+    - Shift-JIS 首字节判定放宽（含 MSVC x64 优化形态）、CP932 与 UTF-16LE 日文字体名原位替换（**严格避开 `.rsrc` 资源段**以保护 Win32 `DLGTEMPLATE` 对话框模板），以及 `system.arc` / `sysprg.arc` 内 `._bp` 字体名、标点与系统 UI 标签原位修补。
 - **关键避坑点**：
   1. **`._bp` 字节码保护**：扫描与原位修补 `._bp` 字符串时必须严格跳过字节码区（从末尾逆向定位合法字符串表起点 `str_table_start`，返回前断言字节码区 0 字节改动），否则覆写指令会直接触发 `usdtwnd._bp` `$8A4C` 存档闪退。
   2. **`usdtwnd._bp` 30B Shift-JIS 全角数字表**：偏移表内 `０..９`（`\x82\x4f\x00...\x82\x58\x00`）需同步原位等长替换为 GBK 全角数字表（`\xa3\xb0\x00...\xa3\xb9\x00`）。
   3. **`scrmsg._bp` 单字标点常量**：`\x00\x81\x40\x00`（全角空格，防 Backlog 行首出 `丂`）与 `\x00\x81\x5e\x00`（`／` 说话人分隔符）及常见全角引号需原位替换为 GBK 对应 2 字节串。
   4. **说话人拆分与图形弹窗边界**：`db_speakers` 自动按 `／` 拆分 `显示名／内部名`，仅翻译左侧并在回写时拼回原 CP932 内部后缀，避免出现 `？？？／莉莫涅` 拼接异常或角色索引失效；`SGDialog*` 退出弹窗为 `sysgrp.arc` 内 DSC 压缩图片而非纯文本。
+  5. **无头脚本字符串表误判截断**：`_detect_string_table_start()` 必须通过 `_is_valid_bgi_table_string()` 过滤 `< 0x20` 非空白控制符、`0x7F`、私用区及 `1B ASCII + \0\0\0` 形态的 32 位小端指令字（如 `05 00 00 00`、`01 00 00 00`），否则会导致整份脚本漏提（如 `yak01011`）或仅提 1 条后静默截断（如 `yak08150` 丢 568 条）。
+  6. **`._bp` 系统 UI 与符号全量原位汉化**：除全角数字/空格外，`_BP_SPEAKER_BRACKET_MAP` 需覆盖 `【`/`】` 与 `《`/`》`（防 `亂米娅鄰` 与履历 `乻慖戰巿乼`）；`scrmsg._bp` 等待光标 `▼`（`81 A5 → A8 8B`）与存档时间单位 `月/日/時/分` 需同步修补；并通过 `patch_bp_ui_labels()` 原地汉化 `logwnd._bp`（`選択肢→选项`、`マップ画面→地图画面`、`《%s》`）、`dstslct._bp`、`usdtwnd._bp`（`TG版01/02`）、`userdata._bp` 及 `title._bp` 弹窗提示。
+  7. **无损双版本共存独立补丁模式（4 文件零覆盖）**：`system.arc:ipl._bp` 默认按 `0 → 999` 正序挂载 `data0%01d%03d.arc` 且先匹配胜出，高编号包会被原版 `data01000.arc` 压死。通过将 `BGI.exe` 改名 `BGI_CHS.exe` 并等长替换 `system.arc→system.chs`（`.gdb`/`.hvl` 为硬编码字面量不随 EXE 改名）、在 `system.chs:ipl._bp` 内层循环零偏移原地改为 `999 → 0` 倒序挂包、解压并等长替换 `sysprg.chs` 中 27 个 `._bp` 对 `system.arc`/`sysprg.arc` 的引用，再将汉化脚本打为 `data01999.arc`，即可零覆盖放入干净原版目录实现中/日双开且存档互通。
 
 ---
 

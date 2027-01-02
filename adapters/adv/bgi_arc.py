@@ -1,8 +1,11 @@
 """
-Pure-Python BGI / Ethornell archive (BURIKO ARC20) and DSC FORMAT 1.00 codec.
+Pure-Python BGI / Ethornell archive (BURIKO ARC20 & PackFile v1) and DSC FORMAT 1.00 codec.
 
 Zero third-party dependencies (Python 3 stdlib only):
 - parse_arc20 / serialize_arc20: lossless reader & writer for BURIKO ARC20 archives
+- parse_packfile / serialize_packfile: lossless reader & writer for early BGI v1 PackFile archives
+- Unified helpers (is_bgi_arc_file / detect_bgi_arc_format / read_bgi_arc_directory /
+  parse_bgi_arc / serialize_bgi_arc) that auto-dispatch by archive magic
 - decompress_dsc: exact decompressor for BGI DSC FORMAT 1.00 (Huffman + LZSS)
 """
 
@@ -16,6 +19,10 @@ from typing import Dict, List, Optional, Tuple
 ARC20_MAGIC = b"BURIKO ARC20"
 ARC20_HEADER_SIZE = 16
 ARC20_ENTRY_SIZE = 128
+
+PACKFILE_MAGIC = b"PackFile    "
+PACKFILE_HEADER_SIZE = 16
+PACKFILE_ENTRY_SIZE = 32
 
 DSC_MAGIC = b"DSC FORMAT 1.00\x00"
 
@@ -118,16 +125,160 @@ def serialize_arc20(entries: List[Arc20Entry]) -> bytes:
     return b"".join(chunks)
 
 
+def is_packfile_arc(path: Path) -> bool:
+    """Return True iff ``path`` starts with the 12-byte BGI v1 ``PackFile    `` magic."""
+    try:
+        with path.open("rb") as f:
+            return f.read(len(PACKFILE_MAGIC)) == PACKFILE_MAGIC
+    except OSError:
+        return False
+
+
+def read_packfile_directory(
+    path: Path,
+) -> Tuple[int, List[Tuple[str, int, int, bytes]]]:
+    """Read only the BGI v1 ``PackFile    `` header and 32B directory table without loading payloads.
+
+    Returns ``(data_base, entries)`` where each entry is ``(name, rel_off, size, reserved_8b)``.
+    """
+    with path.open("rb") as f:
+        hdr = f.read(PACKFILE_HEADER_SIZE)
+        if len(hdr) < PACKFILE_HEADER_SIZE or not hdr.startswith(PACKFILE_MAGIC):
+            raise ValueError(f"不是有效的 BGI PackFile 文件：{path}")
+        count = struct.unpack_from("<I", hdr, 12)[0]
+        table = f.read(count * PACKFILE_ENTRY_SIZE)
+        if len(table) < count * PACKFILE_ENTRY_SIZE:
+            raise ValueError(f"BGI PackFile 索引表截断：{path}")
+
+    data_base = PACKFILE_HEADER_SIZE + count * PACKFILE_ENTRY_SIZE
+    entries: List[Tuple[str, int, int, bytes]] = []
+    for i in range(count):
+        base = i * PACKFILE_ENTRY_SIZE
+        raw_name = table[base : base + 16].split(b"\x00", 1)[0]
+        name = raw_name.decode("cp932", errors="replace")
+        rel_off, size = struct.unpack_from("<II", table, base + 16)
+        reserved = table[base + 24 : base + 32]
+        entries.append((name, rel_off, size, reserved))
+    return data_base, entries
+
+
+def parse_packfile(data: bytes) -> List[Arc20Entry]:
+    """Parse a full BGI v1 ``PackFile    `` archive buffer into ordered entries."""
+    if len(data) < PACKFILE_HEADER_SIZE or not data.startswith(PACKFILE_MAGIC):
+        raise ValueError("不是有效的 BGI PackFile 归档数据")
+
+    count = struct.unpack_from("<I", data, 12)[0]
+    data_base = PACKFILE_HEADER_SIZE + count * PACKFILE_ENTRY_SIZE
+    if data_base > len(data):
+        raise ValueError(f"BGI PackFile 索引表越界：count={count}")
+
+    entries: List[Arc20Entry] = []
+    for i in range(count):
+        base = PACKFILE_HEADER_SIZE + i * PACKFILE_ENTRY_SIZE
+        raw_name = data[base : base + 16].split(b"\x00", 1)[0]
+        name = raw_name.decode("cp932", errors="replace")
+        rel_off, size = struct.unpack_from("<II", data, base + 16)
+        reserved = data[base + 24 : base + 32]
+        abs_start = data_base + rel_off
+        abs_end = abs_start + size
+        if abs_end > len(data):
+            raise ValueError(f"BGI PackFile 条目 '{name}' 越界：{abs_end} > {len(data)}")
+        entries.append(Arc20Entry(name=name, data=data[abs_start:abs_end], reserved=reserved))
+
+    return entries
+
+
+def serialize_packfile(entries: List[Arc20Entry]) -> bytes:
+    """Serialize ordered entries back into a valid BGI v1 ``PackFile    `` archive."""
+    chunks: List[bytes] = [PACKFILE_MAGIC, struct.pack("<I", len(entries))]
+    rel_off = 0
+    for ent in entries:
+        name_bytes = ent.name.encode("cp932")
+        if len(name_bytes) > 15:
+            raise ValueError(f"BGI PackFile 条目名过长（>15字节）：{ent.name}")
+        padded_name = name_bytes + b"\x00" * (16 - len(name_bytes))
+        reserved = ent.reserved[:8] if len(ent.reserved) >= 8 else ent.reserved + b"\x00" * (8 - len(ent.reserved))
+        chunks.append(padded_name)
+        chunks.append(struct.pack("<II", rel_off, len(ent.data)))
+        chunks.append(reserved)
+        rel_off += len(ent.data)
+
+    for ent in entries:
+        chunks.append(ent.data)
+
+    return b"".join(chunks)
+
+
+def detect_bgi_arc_format(data_or_path: bytes | bytearray | Path) -> Optional[str]:
+    """Detect BGI archive format: ``'arc20'``, ``'packfile'``, or ``None``."""
+    if isinstance(data_or_path, Path):
+        try:
+            with data_or_path.open("rb") as f:
+                head = f.read(16)
+        except OSError:
+            return None
+    else:
+        head = bytes(data_or_path[:16])
+    if head.startswith(ARC20_MAGIC):
+        return "arc20"
+    if head.startswith(PACKFILE_MAGIC):
+        return "packfile"
+    return None
+
+
+def is_bgi_arc_file(path: Path) -> bool:
+    """Return True iff ``path`` is either a BURIKO ARC20 or BGI v1 PackFile archive."""
+    return detect_bgi_arc_format(path) is not None
+
+
+def read_bgi_arc_directory(
+    path: Path,
+) -> Tuple[str, int, List[Tuple[str, int, int, bytes]]]:
+    """Read header and directory table of either ARC20 or PackFile, returning ``(fmt, data_base, entries)``."""
+    fmt = detect_bgi_arc_format(path)
+    if fmt == "arc20":
+        data_base, entries = read_arc20_directory(path)
+        return fmt, data_base, entries
+    if fmt == "packfile":
+        data_base, entries = read_packfile_directory(path)
+        return fmt, data_base, entries
+    raise ValueError(f"不是有效的 BGI 归档文件（ARC20 / PackFile）：{path}")
+
+
+def parse_bgi_arc(data: bytes) -> Tuple[str, List[Arc20Entry]]:
+    """Auto-dispatch BGI archive parsing by magic, returning ``(fmt, entries)``."""
+    fmt = detect_bgi_arc_format(data)
+    if fmt == "arc20":
+        return fmt, parse_arc20(data)
+    if fmt == "packfile":
+        return fmt, parse_packfile(data)
+    raise ValueError("不是有效的 BGI 归档数据（BURIKO ARC20 / PackFile）")
+
+
+def serialize_bgi_arc(entries: List[Arc20Entry], fmt: str = "arc20") -> bytes:
+    """Serialize entries back into the specified BGI archive format (``'arc20'`` or ``'packfile'``)."""
+    if fmt == "arc20":
+        return serialize_arc20(entries)
+    if fmt == "packfile":
+        return serialize_packfile(entries)
+    raise ValueError(f"未知的 BGI 归档格式：{fmt!r}")
+
+
 def is_dsc(data: bytes) -> bool:
     return len(data) >= 32 and data.startswith(DSC_MAGIC)
 
 
 def _bgi_prng_step(key: int) -> Tuple[int, int]:
-    """BGI 32-bit LCG used to decrypt DSC 1.00 Huffman code-length table."""
+    """BGI 32-bit LCG used to decrypt DSC 1.00 Huffman code-length table.
+
+    Matches the original BGI implementation: the 15-bit output is derived from
+    ``v1 & 0x7FFF`` BEFORE adding 1 to ``new_key``, preventing carry corruption
+    when ``(v0 & 0xFFFF) == 0xFFFF``.
+    """
     v0 = 20021 * (key & 0xFFFF)
     v1 = (20021 * (key >> 16) + 346 * (key & 0xFFFF) + (v0 >> 16)) & 0xFFFF
     new_key = (((v1 << 16) | (v0 & 0xFFFF)) + 1) & 0xFFFFFFFF
-    return new_key, (new_key >> 16) & 0x7FFF
+    return new_key, v1 & 0x7FFF
 
 
 def decompress_dsc(data: bytes) -> bytes:

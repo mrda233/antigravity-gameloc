@@ -967,13 +967,14 @@ label.chk input { accent-color: var(--accent-primary); }
               <span id="rpg-font-badge" class="badge">未加载</span>
             </div>
             <div class="font-row">
-              <span class="font-row-lbl">主字体（UI）</span>
+              <span class="font-row-lbl" id="lbl-rpg-font">主字体（UI）</span>
               <div class="row-nowrap" style="gap:6px;flex:1;">
                 <select id="sel-rpg-font" style="flex:1;min-width:0;">
                   <option value="source_han_sans" selected>思源黑体（默认 · Noto Sans SC）</option>
                   <option value="source_han_serif">思源宋体（Noto Serif SC）</option>
                   <option value="ms_yahei">微软雅黑（Microsoft YaHei）</option>
                   <option value="simhei">黑体（SimHei）</option>
+                  <option value="simsun">宋体（SimSun）</option>
                   <option value="kaiti">楷体（KaiTi）</option>
                   <option value="custom">自定义字体名...</option>
                   <option value="none">不注入（保留游戏原字体）</option>
@@ -1655,6 +1656,10 @@ label.chk input { accent-color: var(--accent-primary); }
           <option value="medium">中 (medium)</option>
           <option value="high">高 (high · 领航深度推理)</option>
         </select>
+      </div>
+      <div class="field">
+        <label>附加请求体 JSON（extra_body，可选，如 OpenRouter service_tier / provider）</label>
+        <textarea id="ed-api-extra-body" rows="3" style="font-family:monospace;font-size:12px;" placeholder='{"service_tier": "flex"}'></textarea>
       </div>
       <div class="field">
         <label>用途标签（可多选）</label>
@@ -2893,6 +2898,7 @@ label.chk input { accent-color: var(--accent-primary); }
       $("ed-api-timeout").value = profile.timeout_sec || 120;
       $("ed-api-temp").value = (profile.temperature !== undefined) ? profile.temperature : 0.2;
       $("ed-api-effort").value = profile.reasoning_effort || "";
+      $("ed-api-extra-body").value = (profile.extra_body && typeof profile.extra_body === "object" && Object.keys(profile.extra_body).length) ? JSON.stringify(profile.extra_body, null, 2) : "";
       const roles = profile.roles || ["main"];
       $("ed-role-lead").checked = roles.includes("lead");
       $("ed-role-main").checked = roles.includes("main");
@@ -2917,6 +2923,7 @@ label.chk input { accent-color: var(--accent-primary); }
       $("ed-api-timeout").value = 120;
       $("ed-api-temp").value = 0.2;
       $("ed-api-effort").value = "";
+      $("ed-api-extra-body").value = "";
       $("ed-role-lead").checked = false;
       $("ed-role-main").checked = true;
       $("ed-role-critique").checked = false;
@@ -4136,6 +4143,21 @@ label.chk input { accent-color: var(--accent-primary); }
     if ($("ed-role-critique").checked) roles.push("critique");
     if ($("ed-role-review").checked) roles.push("review");
     if (!roles.length) roles.push("main");
+    let extraBody = {};
+    const extraBodyRaw = ($("ed-api-extra-body").value || "").trim();
+    if (extraBodyRaw) {
+      try {
+        const parsedExtra = JSON.parse(extraBodyRaw);
+        if (!parsedExtra || typeof parsedExtra !== "object" || Array.isArray(parsedExtra)) {
+          showToast("附加请求体 JSON 必须是对象（如 {\"service_tier\": \"flex\"}）", 4000);
+          return;
+        }
+        extraBody = parsedExtra;
+      } catch (err) {
+        showToast("附加请求体 JSON 格式错误：" + err.message, 4000);
+        return;
+      }
+    }
     try {
       await callTool("app_api_profiles", {
         action: "upsert",
@@ -4148,6 +4170,7 @@ label.chk input { accent-color: var(--accent-primary); }
           timeout_sec: Number($("ed-api-timeout").value || 120),
           temperature: Number($("ed-api-temp").value || 0.2),
           reasoning_effort: $("ed-api-effort").value || "",
+          extra_body: extraBody,
           roles,
           set_default_lead: $("ed-def-lead").checked,
           set_default_main: $("ed-def-main").checked,
@@ -4663,13 +4686,21 @@ label.chk input { accent-color: var(--accent-primary); }
     try {
       const injectArgs = { workspace: ws, background: true, partial: !!partial };
       if (isCurrentEngineFontSupported()) {
+        const isBgiNative = currentFontAdapterName === "bgi_native";
+        const defaultUiPreset = isBgiNative ? "ms_yahei" : "source_han_sans";
+        const uiPreset = $("sel-rpg-font").value || defaultUiPreset;
+        const uiCustom = ($("inp-rpg-font-custom").value || "").trim();
         injectArgs.rpg_font_enable = $("chk-rpg-font-enable").checked && !isFontSelectionEmpty();
-        injectArgs.rpg_font_preset = $("sel-rpg-font").value || "source_han_sans";
-        injectArgs.rpg_font_custom = ($("inp-rpg-font-custom").value || "").trim();
-        injectArgs.rpg_ui_font_preset = $("sel-rpg-font").value || "source_han_sans";
-        injectArgs.rpg_ui_font_custom = ($("inp-rpg-font-custom").value || "").trim();
-        injectArgs.rpg_body_font_preset = $("sel-body-font").value || "source_han_serif";
-        injectArgs.rpg_body_font_custom = ($("inp-body-font-custom").value || "").trim();
+        injectArgs.rpg_font_preset = uiPreset;
+        injectArgs.rpg_font_custom = uiCustom;
+        injectArgs.rpg_ui_font_preset = uiPreset;
+        injectArgs.rpg_ui_font_custom = uiCustom;
+        if (isBgiNative) {
+          injectArgs.font_name = resolveBgiSystemFontName(uiPreset, uiCustom);
+        } else {
+          injectArgs.rpg_body_font_preset = $("sel-body-font").value || "source_han_serif";
+          injectArgs.rpg_body_font_custom = ($("inp-body-font-custom").value || "").trim();
+        }
       }
       await callTool("app_inject_patch", injectArgs);
       if (injectPollTimer) clearInterval(injectPollTimer);
@@ -4850,9 +4881,24 @@ label.chk input { accent-color: var(--accent-primary); }
       showToast("已备份并部署补丁" + fontHint);
     } catch (e) { showToast(e.message, 3500); }
   });
-  const FONT_SUPPORTED_ADAPTERS = new Set(["rpgmaker_rgss3", "rpgmaker_mv_mz", "artemis_pfs"]);
+  const FONT_SUPPORTED_ADAPTERS = new Set(["rpgmaker_rgss3", "rpgmaker_mv_mz", "artemis_pfs", "bgi_native"]);
   const DUAL_FONT_SUPPORTED_ADAPTERS = new Set(["eushully_sys4", "artemis_pfs"]);
+  const BGI_FONT_PRESET_MAP = {
+    ms_yahei: "微软雅黑",
+    simhei: "黑体",
+    simsun: "宋体",
+    kaiti: "楷体",
+    source_han_sans: "思源黑体",
+    source_han_serif: "思源宋体",
+  };
   let currentFontAdapterName = "";
+
+  function resolveBgiSystemFontName(preset, custom) {
+    const key = String(preset || "").trim().toLowerCase();
+    const customName = String(custom || "").trim();
+    if (key === "custom") return customName || "微软雅黑";
+    return BGI_FONT_PRESET_MAP[key] || customName || "微软雅黑";
+  }
 
   function isCurrentEngineFontSupported() {
     return !!currentFontAdapterName && FONT_SUPPORTED_ADAPTERS.has(currentFontAdapterName);
@@ -4921,8 +4967,11 @@ label.chk input { accent-color: var(--accent-primary); }
       badge.className = "badge";
       return;
     }
-    const uiVal = $("sel-rpg-font").value || "source_han_sans";
-    const uiTxt = ($("sel-rpg-font").options[$("sel-rpg-font").selectedIndex]?.text || "思源黑体").split("（")[0];
+    const isBgiNative = currentFontAdapterName === "bgi_native";
+    const uiVal = $("sel-rpg-font").value || (isBgiNative ? "ms_yahei" : "source_han_sans");
+    const uiTxt = uiVal === "custom"
+      ? (($("inp-rpg-font-custom").value || "").trim() || "自定义字体")
+      : ($("sel-rpg-font").options[$("sel-rpg-font").selectedIndex]?.text || "思源黑体").split("（")[0];
     if (isCurrentEngineDualFontSupported()) {
       const bodyVal = $("sel-body-font").value || "source_han_serif";
       const bodyTxt = ($("sel-body-font").options[$("sel-body-font").selectedIndex]?.text || "思源宋体").split("（")[0];
@@ -4951,6 +5000,8 @@ label.chk input { accent-color: var(--accent-primary); }
       if (wbBottomGrid) wbBottomGrid.classList.add("single-col");
     }
     currentFontAdapterName = (mf && mf.adapter_name) ? String(mf.adapter_name) : "";
+    const isBgiNative = currentFontAdapterName === "bgi_native";
+    const defaultUiPreset = isBgiNative ? "ms_yahei" : "source_han_sans";
     const supported = isCurrentEngineFontSupported();
     const dualFontSupported = isCurrentEngineDualFontSupported();
     const rf = (mf && mf.adapter_meta && mf.adapter_meta.rpg_font) || null;
@@ -4968,30 +5019,39 @@ label.chk input { accent-color: var(--accent-primary); }
         if ($("chk-deploy-font")) $("chk-deploy-font").checked = rf.enabled !== false;
         $("sel-body-font").value = rf.body_preset || "source_han_serif";
         $("inp-body-font-custom").value = rf.body_custom || "";
-        $("sel-rpg-font").value = rf.ui_preset || rf.preset || "source_han_sans";
+        $("sel-rpg-font").value = rf.ui_preset || rf.preset || defaultUiPreset;
         $("inp-rpg-font-custom").value = rf.ui_custom || rf.custom || "";
       } else {
         $("chk-rpg-font-enable").checked = true;
         if ($("chk-deploy-font")) $("chk-deploy-font").checked = true;
         $("sel-body-font").value = "source_han_serif";
         $("inp-body-font-custom").value = "";
-        $("sel-rpg-font").value = "source_han_sans";
+        $("sel-rpg-font").value = defaultUiPreset;
         $("inp-rpg-font-custom").value = "";
       }
       $("inp-body-font-custom").style.display = $("sel-body-font").value === "custom" ? "inline-block" : "none";
       $("inp-rpg-font-custom").style.display = $("sel-rpg-font").value === "custom" ? "inline-block" : "none";
       card.dataset.wsSynced = wsRoot || "";
     }
+    const lblRpgFont = $("lbl-rpg-font");
+    if (lblRpgFont) lblRpgFont.textContent = isBgiNative ? "游戏字体" : "主字体（UI）";
     $("sel-body-font").disabled = !dualFontSupported;
     $("inp-body-font-custom").disabled = !dualFontSupported;
     const bodyRow = $("body-font-row");
     if (bodyRow) {
+      bodyRow.style.display = isBgiNative ? "none" : "";
       bodyRow.style.opacity = dualFontSupported ? "1" : "0.55";
       bodyRow.title = dualFontSupported
         ? "当前引擎支持独立正文字体（UI 与剧情正文分开配置）"
         : "当前引擎仅支持单一主字体（目前支持双字体：E社 AGE / Artemis Engine）";
     }
-    if ($("deploy-font-wrap")) $("deploy-font-wrap").style.display = supported ? "inline-flex" : "none";
+    const btnInjectFont = $("btn-inject-font");
+    if (btnInjectFont) btnInjectFont.style.display = isBgiNative ? "none" : "";
+    if ($("deploy-font-wrap")) $("deploy-font-wrap").style.display = (supported && !isBgiNative) ? "inline-flex" : "none";
+    const fontLog = $("rpg-font-log");
+    if (fontLog && isBgiNative) {
+      fontLog.textContent = "BGI 原生引擎：回封时自动写入所选 Windows 系统字体（默认微软雅黑，支持黑体 / 宋体 / 自定义）。";
+    }
     const hint = $("font-unsupported-hint");
     if (hint) {
       if (currentFontAdapterName && !supported) {
@@ -5030,6 +5090,7 @@ label.chk input { accent-color: var(--accent-primary); }
     $("inp-rpg-font-custom").style.display = $("sel-rpg-font").value === "custom" ? "inline-block" : "none";
     syncFontActionInteractivity();
   });
+  $("inp-rpg-font-custom").addEventListener("input", updateFontBadgeText);
   $("chk-rpg-font-enable").addEventListener("change", updateFontBadgeText);
   $("btn-inject-font").addEventListener("click", async () => {
     if (!isCurrentEngineFontSupported()) {

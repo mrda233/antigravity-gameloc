@@ -631,6 +631,7 @@ class GameLocStore:
             timeout_sec=float(payload.get("timeout_sec") or DEFAULT_TIMEOUT_SEC),
             temperature=float(payload.get("temperature") if payload.get("temperature") is not None else 0.2),
             reasoning_effort=normalize_reasoning_effort(payload.get("reasoning_effort")),
+            extra_body=dict(payload.get("extra_body")) if isinstance(payload.get("extra_body"), dict) else {},
             max_retries=int(payload.get("max_retries") if payload.get("max_retries") is not None else 3),
             source="gameloc_config",
         )

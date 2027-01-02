@@ -25,17 +25,18 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 from adapters.adv.bgi_arc import (
     Arc20Entry,
     decompress_dsc,
-    is_arc20_file,
+    is_bgi_arc_file,
     is_dsc,
-    parse_arc20,
-    read_arc20_directory,
-    serialize_arc20,
+    parse_bgi_arc,
+    read_bgi_arc_directory,
+    serialize_bgi_arc,
 )
 from adapters.adv.bgi_bsi import (
     BGI_MAGIC,
     OP_PUSH_STR,
     clean_ruby_tags,
     get_bgi_code_start,
+    is_headerless_bgi_script,
     parse_bgi_events,
 )
 from adapters.base import GameAdapter
@@ -143,6 +144,35 @@ _JP_FONT_NAMES: Tuple[str, ...] = (
 )
 
 DEFAULT_BGI_FONT_NAME = "微软雅黑"
+
+BGI_FONT_PRESET_MAP: Dict[str, str] = {
+    "ms_yahei": "微软雅黑",
+    "simhei": "黑体",
+    "simsun": "宋体",
+    "kaiti": "楷体",
+    "source_han_sans": "思源黑体",
+    "source_han_serif": "思源宋体",
+}
+
+
+def resolve_bgi_font_name(
+    font_name: Optional[str] = None,
+    font_preset: Optional[str] = None,
+    font_custom: Optional[str] = None,
+) -> str:
+    """Resolve an explicit font name or UI preset/custom into a real Chinese Windows GDI font name."""
+    raw_name = str(font_name or "").strip()
+    if raw_name and raw_name.lower() not in ("none", "custom"):
+        return BGI_FONT_PRESET_MAP.get(raw_name.lower(), raw_name)
+    preset = str(font_preset or "").strip().lower()
+    custom = str(font_custom or "").strip()
+    if preset == "custom":
+        return custom or DEFAULT_BGI_FONT_NAME
+    if preset in BGI_FONT_PRESET_MAP:
+        return BGI_FONT_PRESET_MAP[preset]
+    if custom:
+        return custom
+    return DEFAULT_BGI_FONT_NAME
 _FONT_FALLBACK_CHAIN: Tuple[str, ...] = ("黑体", "SimHei")
 
 # System archives that carry ._bp UI/font/title/prompt scripts
@@ -156,8 +186,8 @@ _GBK_FULLWIDTH_DIGITS_TABLE = b"".join(
     ch.encode("gbk") + b"\x00" for ch in "０１２３４５６７８９"
 )
 
-# Standalone 2-byte Shift-JIS punctuation C-strings -> GBK equivalents (equal 2B length)
-_BP_SJIS_PUNCT_CHARS = "\u3000／「」『』（）“”【】《》‘’"
+# Standalone 2-byte Shift-JIS punctuation & geometric wait/marker C-strings -> GBK equivalents (equal 2B length)
+_BP_SJIS_PUNCT_CHARS = "\u3000／「」『』（）“”【】《》‘’▼▽◆◇●○■□▲△★☆"
 _BP_SJIS_PUNCT_MAP: Dict[bytes, bytes] = {
     ch.encode("cp932"): ch.encode("gbk")
     for ch in _BP_SJIS_PUNCT_CHARS
@@ -165,6 +195,50 @@ _BP_SJIS_PUNCT_MAP: Dict[bytes, bytes] = {
     and len(ch.encode("gbk")) == 2
     and ch.encode("cp932") != ch.encode("gbk")
 }
+
+# Compound speaker-bracket format strings (e.g. "【%s】", "【%s】\n") in ._bp string tables
+_BP_SPEAKER_BRACKET_MAP: Dict[str, bytes] = {
+    "【": "【".encode("gbk"),  # CP932 81 79 -> GBK A1 BE
+    "】": "】".encode("gbk"),  # CP932 81 7A -> GBK A1 BF
+    "《": "《".encode("gbk"),  # CP932 81 73 -> GBK A1 B6 (e.g. logwnd._bp 《%s》)
+    "》": "》".encode("gbk"),  # CP932 81 74 -> GBK A1 B7
+}
+
+# Built-in equal-or-shorter-length CP932 -> GBK UI label replacements for system ._bp scripts
+_BP_UI_LABEL_REPLACEMENTS_BY_ENTRY: Dict[str, Dict[bytes, bytes]] = {
+    "logwnd._bp": {
+        "選択肢".encode("cp932"): "选项".encode("gbk"),
+        "マップ画面".encode("cp932"): "地图画面".encode("gbk"),
+    },
+    "dstslct._bp": {
+        "マップ画面".encode("cp932"): "地图画面".encode("gbk"),
+    },
+    "usdtwnd._bp": {
+        "TG版01".encode("cp932"): "TG版01".encode("gbk"),
+        "TG版02".encode("cp932"): "TG版02".encode("gbk"),
+    },
+    "userdata._bp": {
+        "データの保存に失敗しました\n\nハードディスクの空き容量が不足している可能性があります".encode("cp932"): (
+            "存档保存失败\n\n硬盘剩余空间可能不足".encode("gbk")
+        ),
+    },
+    "title._bp": {
+        "指定されたユーザーデータから異常が検出されたので読み込みを中止します".encode("cp932"): (
+            "检测到指定的存档数据异常，已中止读取".encode("gbk")
+        ),
+    },
+}
+
+# Date/time format unit characters in ._bp templates (e.g. "%02d月%02d日%02d時%02d分", "--月--日")
+_BP_DATETIME_CHAR_MAP: Dict[str, bytes] = {
+    "年": "年".encode("gbk"),  # CP932 94 4E -> GBK C4 EA
+    "月": "月".encode("gbk"),  # CP932 8C 8E -> GBK D4 C2
+    "日": "日".encode("gbk"),  # CP932 93 FA -> GBK C8 D5
+    "時": "时".encode("gbk"),  # CP932 8E 9E -> GBK CA B1
+    "分": "分".encode("gbk"),  # CP932 95 AA -> GBK B7 D6
+    "秒": "秒".encode("gbk"),  # CP932 95 62 -> GBK C3 EB
+}
+_BP_DATETIME_UNIT_RE = re.compile(r"(?:%[0-9]*d|--)[年月日時分秒]")
 
 _KANA_RE = re.compile(r"[\u3040-\u30ff]")
 _COMMON_SYSTEM_KANJI_TERMS: Tuple[str, ...] = (
@@ -220,6 +294,7 @@ _SYSTEM_BP_DEBUG_SUBSTRINGS: Tuple[str, ...] = (
     "データフォルダを作成",
     "インストールメディア",
     "タイトルバー",
+    "何らかの要因により",
 )
 
 
@@ -241,13 +316,13 @@ def _is_candidate_script_entry(entry_name: str, size: int) -> bool:
 
 
 def _try_decompress_bgi_script(raw: bytes) -> Optional[bytes]:
-    """Decompress DSC 1.00 if needed and return raw bytes iff it is a BurikoCompiledScriptVer1.00."""
+    """Decompress DSC 1.00 if needed and return raw bytes iff it is a headed or headerless BGI script."""
     if is_dsc(raw):
         try:
             raw = decompress_dsc(raw)
         except (ValueError, IndexError, struct.error):
             return None
-    if raw.startswith(BGI_MAGIC):
+    if raw.startswith(BGI_MAGIC) or is_headerless_bgi_script(raw):
         return raw
     return None
 
@@ -291,7 +366,7 @@ def _is_valid_bp_string_segment(seg: bytes) -> bool:
     """Return True iff ``seg`` is a valid printable ASCII/CP932/GBK C-string segment."""
     if not seg:
         return True
-    if any(b < 0x20 and b not in (9, 10, 13) for b in seg):
+    if any(b < 0x20 and b not in (9, 10, 12, 13) for b in seg):
         return False
     for enc in ("cp932", "gbk"):
         try:
@@ -299,7 +374,7 @@ def _is_valid_bp_string_segment(seg: bytes) -> bool:
         except UnicodeDecodeError:
             continue
         if all(
-            (ord(c) >= 0x20 and not (0xE000 <= ord(c) <= 0xF8FF)) or c in "\r\n\t"
+            (ord(c) >= 0x20 and not (0xE000 <= ord(c) <= 0xF8FF)) or c in "\r\n\t\f"
             for c in text
         ):
             return True
@@ -367,6 +442,7 @@ def patch_bp_sjis_punctuation(raw_bp: bytes) -> Tuple[bytes, int]:
     """
     Replace standalone 2-byte Shift-JIS punctuation C-strings (``\\x00<cp932_2B>\\x00``)
     such as ``\\u3000`` (``81 40``), ``／`` (``81 5e``), ``「」『』（）“”【】《》‘’``
+    AND compound speaker-bracket format strings (e.g. ``【%s】``, ``【%s】\\n``)
     with their equal-length 2-byte GBK equivalents, strictly inside the trailing
     string table ``[str_table_start, len(raw_bp))``.
 
@@ -391,6 +467,95 @@ def patch_bp_sjis_punctuation(raw_bp: bytes) -> Tuple[bytes, int]:
                 pos = idx + 3
             else:
                 pos = idx + 1
+
+    # Also patch compound speaker/backlog bracket format strings containing '%' + '【'/'】'/'《'/'》' (no kana)
+    pos = st
+    n = len(buf)
+    while pos < n:
+        end = buf.find(b"\x00", pos)
+        if end < 0:
+            end = n
+        seg = bytes(buf[pos:end])
+        if len(seg) > 2 and b"%" in seg:
+            try:
+                text = seg.decode("cp932")
+            except UnicodeDecodeError:
+                text = ""
+            if text and any(ch in text for ch in _BP_SPEAKER_BRACKET_MAP) and not _KANA_RE.search(text):
+                rebuilt = bytearray()
+                changed = False
+                for ch in text:
+                    repl_b = _BP_SPEAKER_BRACKET_MAP.get(ch)
+                    if repl_b is not None:
+                        rebuilt.extend(repl_b)
+                        changed = True
+                    else:
+                        rebuilt.extend(ch.encode("cp932"))
+                if changed and len(rebuilt) == len(seg):
+                    buf[pos:end] = rebuilt
+                    hits += 1
+        pos = end + 1
+
+    assert len(buf) == orig_len
+    assert buf[:st] == raw[:st]
+    return bytes(buf), hits
+
+
+def patch_bp_ui_labels(raw_bp: bytes, entry_name: str = "") -> Tuple[bytes, int]:
+    """
+    Replace known built-in Japanese UI label strings (such as backlog ``選択肢``/``マップ画面``
+    in ``logwnd._bp``, map screen label in ``dstslct._bp``, save-error dialogs in
+    ``userdata._bp``/``title._bp``, and bonus save tags in ``usdtwnd._bp``) in-place
+    with equal-or-shorter-length GBK equivalents.
+    """
+    repl = _BP_UI_LABEL_REPLACEMENTS_BY_ENTRY.get(entry_name.lower())
+    if not repl:
+        raw = decompress_dsc(raw_bp) if is_dsc(raw_bp) else raw_bp
+        return raw, 0
+    return patch_bp_strings_inplace(raw_bp, repl)
+
+
+def patch_bp_datetime_formats(raw_bp: bytes) -> Tuple[bytes, int]:
+    """
+    Replace CP932 date/time unit kanji (``年/月/日/時/分/秒``) with equal-length
+    2-byte GBK equivalents (``年/月/日/时/分/秒``) inside ``._bp`` date/time format
+    templates (such as ``No.%02d%02d %02d月%02d日``, ``%02d月%02d日%02d時%02d分``,
+    ``--月--日--時--分``), strictly inside the trailing string table ``[str_table_start, len(raw_bp))``.
+
+    Returns ``(patched_bytes, hit_count)``.
+    """
+    raw = decompress_dsc(raw_bp) if is_dsc(raw_bp) else raw_bp
+    st = _detect_bp_string_table_start(raw)
+    buf = bytearray(raw)
+    orig_len = len(buf)
+    hits = 0
+
+    pos = st
+    n = len(buf)
+    while pos < n:
+        end = buf.find(b"\x00", pos)
+        if end < 0:
+            end = n
+        seg = bytes(buf[pos:end])
+        if len(seg) >= 4:
+            try:
+                text = seg.decode("cp932")
+            except UnicodeDecodeError:
+                text = ""
+            if text and not _KANA_RE.search(text) and _BP_DATETIME_UNIT_RE.search(text):
+                rebuilt = bytearray()
+                changed = False
+                for ch in text:
+                    repl_b = _BP_DATETIME_CHAR_MAP.get(ch)
+                    if repl_b is not None:
+                        rebuilt.extend(repl_b)
+                        changed = True
+                    else:
+                        rebuilt.extend(ch.encode("cp932"))
+                if changed and len(rebuilt) == len(seg):
+                    buf[pos:end] = rebuilt
+                    hits += 1
+        pos = end + 1
 
     assert len(buf) == orig_len
     assert buf[:st] == raw[:st]
@@ -546,10 +711,10 @@ def _extract_system_bp_strings(
     raw_by_entry: Dict[Tuple[str, str], List[Tuple[int, bytes, str]]] = {}
     for arc_name in _SYSTEM_BP_ARCS:
         arc_path = game_dir / arc_name
-        if not arc_path.is_file() or not is_arc20_file(arc_path):
+        if not arc_path.is_file() or not is_bgi_arc_file(arc_path):
             continue
         try:
-            entries = parse_arc20(arc_path.read_bytes())
+            _fmt, entries = parse_bgi_arc(arc_path.read_bytes())
         except (OSError, ValueError):
             continue
         for ent in entries:
@@ -584,6 +749,14 @@ def _extract_system_bp_strings(
                     ipl_title_seeds.append(nxt)
             elif t in usdt_texts and len(t) >= 6:
                 ipl_title_seeds.append(t)
+    # Fallback for early BGI v1 ipl._bp that lacks a 'タイトルバー' label
+    if not ipl_title_seeds:
+        for (_an, en), cstrs in raw_by_entry.items():
+            if en.lower() != "ipl._bp":
+                continue
+            for _off, _b, t in cstrs:
+                if len(t) >= 4 and not _is_debug_or_font_bp_string(t):
+                    ipl_title_seeds.append(t)
 
     # Pass 2: deduplicate across archives/entries while preserving order and recording all locations
     collected: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
@@ -657,6 +830,10 @@ def _find_main_game_exe(game_dir: Path) -> Optional[Path]:
         return None
     filtered = [p for p in exes if not _NON_GAME_EXE_RE.match(p.name)]
     candidates = filtered or exes
+    # Explicit BGI engine binary name takes precedence over larger auxiliary launchers (e.g. ESS.exe)
+    for cand in candidates:
+        if cand.name.lower() == "bgi.exe":
+            return cand
     # Prefer the largest executable (main engine binary vs tiny helper stubs)
     return max(candidates, key=lambda p: p.stat().st_size)
 
@@ -664,15 +841,15 @@ def _find_main_game_exe(game_dir: Path) -> Optional[Path]:
 def _probe_native_script_arcs(
     game_dir: Path, *, max_check_per_arc: int = 8
 ) -> List[Dict[str, Any]]:
-    """Fast header-only + selective-peek scan for BURIKO ARC20 archives holding BGI scripts."""
+    """Fast header-only + selective-peek scan for BURIKO ARC20 / PackFile archives holding BGI scripts."""
     found: List[Dict[str, Any]] = []
     for arc_path in sorted(game_dir.glob("*.arc"), key=lambda p: p.name.lower()):
         if arc_path.name.lower() in _SKIP_ARC_NAMES:
             continue
-        if not is_arc20_file(arc_path):
+        if not is_bgi_arc_file(arc_path):
             continue
         try:
-            data_base, dir_entries = read_arc20_directory(arc_path)
+            arc_fmt, data_base, dir_entries = read_bgi_arc_directory(arc_path)
         except (OSError, ValueError):
             continue
 
@@ -698,7 +875,11 @@ def _probe_native_script_arcs(
                     checked += 1
                     f.seek(data_base + rel_off)
                     head = f.read(min(size, 32))
-                    if not (head.startswith(BGI_MAGIC) or is_dsc(head)):
+                    is_maybe_headerless = (
+                        len(head) >= 4
+                        and struct.unpack_from("<I", head, 0)[0] in (0x10, 0x01, 0x03, 0x7F)
+                    )
+                    if not (head.startswith(BGI_MAGIC) or is_dsc(head) or is_maybe_headerless):
                         continue
                     f.seek(data_base + rel_off)
                     raw = f.read(size)
@@ -713,6 +894,7 @@ def _probe_native_script_arcs(
             found.append(
                 {
                     "arc_name": arc_path.name,
+                    "arc_format": arc_fmt,
                     "entry_count": len(dir_entries),
                     "candidate_count": len(cand_entries),
                 }
@@ -742,9 +924,6 @@ def patch_bgi_script_tail_append(
         operand_edits: Sequence of ``(push_str_operand_offset, new_text_or_bytes, source_text)``.
         encoding: Target byte encoding (default ``"gbk"``).
     """
-    if not raw_script.startswith(BGI_MAGIC) or len(raw_script) < 32:
-        raise ValueError("不是有效的 BurikoCompiledScriptVer1.00 脚本")
-
     cs = get_bgi_code_start(raw_script)
     buf = bytearray(raw_script)
     appended_offsets: Dict[bytes, int] = {}
@@ -928,6 +1107,33 @@ def _find_section_bounds(
     return (info[1], info[2]) if info is not None else None
 
 
+def _find_sections_bounds(
+    sections: Sequence[Tuple[str, int, int, int, int]], names: Sequence[str]
+) -> List[Tuple[int, int]]:
+    """Return ``[(raw_start, raw_end), ...]`` for all sections matching any name in ``names``."""
+    allowed = {n.lower() for n in names}
+    out: List[Tuple[int, int]] = []
+    for name, _va, _vs, rp, rs in sections:
+        if name.lower() in allowed and rs > 0:
+            out.append((rp, rp + rs))
+    return out
+
+
+def _va_to_file_offset(
+    image_base: int,
+    sections: Sequence[Tuple[str, int, int, int, int]],
+    va: int,
+) -> Optional[Tuple[str, int]]:
+    """Map an absolute PE32 virtual address to ``(section_name, file_offset)``."""
+    rva = va - image_base
+    if rva < 0:
+        return None
+    for name, sec_va, _vs, rp, rs in sections:
+        if sec_va <= rva < sec_va + rs:
+            return name, rp + (rva - sec_va)
+    return None
+
+
 def _find_iat_call_sites(
     buf: bytes | bytearray,
     text_bounds: Tuple[int, int],
@@ -966,13 +1172,25 @@ def _find_iat_call_sites(
 
 
 def _clipped_window_start(
-    buf: bytes | bytearray, t_start: int, call_off: int, max_back: int
+    buf: bytes | bytearray,
+    t_start: int,
+    call_off: int,
+    max_back: int,
+    *,
+    clip_int3: bool = False,
 ) -> int:
-    """Compute backward search start before ``call_off``, clipped after any preceding ``FF 15`` call."""
+    """
+    Compute backward search start before ``call_off``, clipped after any preceding
+    ``FF 15`` indirect call (and optionally ``CC CC`` function padding).
+    """
     win_start = max(t_start, call_off - max_back)
     prev_call = buf.rfind(b"\xff\x15", win_start, call_off)
     if prev_call >= 0:
         win_start = max(win_start, prev_call + 6)
+    if clip_int3:
+        prev_cc = buf.rfind(b"\xcc\xcc", win_start, call_off)
+        if prev_cc >= 0:
+            win_start = max(win_start, prev_cc + 2)
     return win_start
 
 
@@ -1019,7 +1237,10 @@ def patch_bgi_exe_gbk(
       2. ``MultiByteToWideChar`` codepage ``932`` (``0x3A4``) -> ``936`` (``0x3A8``),
          strictly anchored to real ``CALL [MultiByteToWideChar]`` sites (including
          BGI's branchless UTF-8/SJIS selector ``and esi, 0xFA45; ...; add esi, 0x3A4``
-         which is adjusted to ``0xFA41 + 0x3A8 = 65001`` so UTF-8 remains intact).
+         adjusted to ``0xFA41 + 0x3A8 = 65001`` so 3-byte UTF-8 CJK file paths keep
+         working, while tightening BGI's UTF-8 auto-detectors from ``0xC2`` to ``0xE0``
+         to reject 2-byte UTF-8 lead bytes that collide with GBK such as ``石头``
+         ``CA AF CD B7``).
       3. ``WideCharToMultiByte`` codepage ``932`` -> ``936`` when paired with ``65001``
          right before ``CALL [WideCharToMultiByte]``.
       4. Shift-JIS lead-byte range checks (``0x81..0x9F`` / ``0xE0..0xFC`` -> ``0x81..0xFE``).
@@ -1032,8 +1253,11 @@ def patch_bgi_exe_gbk(
     report: Dict[str, Any] = {
         "create_font_charset": 0,
         "create_font_weight": 0,
+        "create_font_width": 0,
         "mbtowc_cp932": 0,
+        "utf8_2byte_disabled": 0,
         "wctomb_cp932": 0,
+        "default_codepage": 0,
         "sjis_lead_byte": 0,
         "font_names": 0,
         "font_names_utf16": 0,
@@ -1045,7 +1269,7 @@ def patch_bgi_exe_gbk(
         report["reasons"]["pe_parse"] = "不是有效的 PE32/PE32+ 可执行文件，已跳过二进制补丁"
         return bytes(buf), report
 
-    is_pe64, _image_base, sections, iat_map = layout
+    is_pe64, image_base, sections, iat_map = layout
     text_info = _find_section_info(sections, (".text", "CODE"))
     rdata_bounds = _find_section_bounds(sections, (".rdata", ".data"))
     if text_info is not None:
@@ -1104,6 +1328,34 @@ def patch_bgi_exe_gbk(
                 if fw_idx >= 0:
                     buf[fw_idx : fw_idx + len(fw_patch)] = fw_patch
                     report["create_font_weight"] += 1
+                # 1d. Force CreateFontW cWidth = 0 (natural aspect ratio) so proportional /
+                #     tall-leading Chinese fonts like Microsoft YaHei are not flattened by
+                #     BGI's hardcoded `cWidth = cHeight / 2` (designed for MS Gothic).
+                # Pattern A (12B right before CALL [CreateFontW]):
+                #   6a 00 | ff 74 24 <d1> | 0f 44 44 24 <d2> | 50
+                #   push 0 (cEsc); push [esp+d1] (cWidth); cmove eax,[esp+d2]; push eax (cHeight)
+                #   Replace `ff 74 24 <d1>` -> `6a 00 90 90` (`push 0; nop; nop`, preserves EFLAGS!)
+                if (
+                    hit - 12 >= t_start
+                    and buf[hit - 12 : hit - 10] == b"\x6a\x00"
+                    and buf[hit - 10 : hit - 7] == b"\xff\x74\x24"
+                    and buf[hit - 6 : hit - 2] == b"\x0f\x44\x44\x24"
+                    and buf[hit - 1] == 0x50
+                ):
+                    buf[hit - 10 : hit - 6] = b"\x6a\x00\x90\x90"
+                    report["create_font_width"] += 1
+                # Pattern B (9B right before CALL [CreateFontW]):
+                #   6a 00 | d1 e8 50 | ff 74 24 <d1>
+                #   push 0 (cEsc); shr eax,1; push eax (cWidth=h/2); push [esp+d1] (cHeight)
+                #   Replace `d1 e8 50` -> `6a 00 90` (`push 0; nop`)
+                elif (
+                    hit - 9 >= t_start
+                    and buf[hit - 9 : hit - 7] == b"\x6a\x00"
+                    and buf[hit - 7 : hit - 4] == b"\xd1\xe8\x50"
+                    and buf[hit - 4 : hit - 1] == b"\xff\x74\x24"
+                ):
+                    buf[hit - 7 : hit - 4] = b"\x6a\x00\x90"
+                    report["create_font_width"] += 1
         else:
             stack_fw_sig = b"\xc7\x44\x24\x20\x64\x00\x00\x00"  # mov dword ptr [rsp+20h], 100
             stack_fw_patch = b"\xc7\x44\x24\x20\x90\x01\x00\x00"  # mov dword ptr [rsp+20h], 400
@@ -1156,8 +1408,12 @@ def patch_bgi_exe_gbk(
                     report["mbtowc_cp932"] += 1
                 else:
                     # 2b. Branchless UTF-8/SJIS selector:
+                    #     call detect_encoding; add esp, 4; neg eax; sbb esi, esi;
                     #     and esi, 0xFA45 (81 e6 45 fa 00 00) ... add esi, 0x3A4 (81 c6 a4 03 00 00)
-                    #     Adjust to 0xFA41 + 0x3A8 = 0xFDE9 (65001) so UTF-8 stays intact while SJIS -> GBK!
+                    #     Adjust to 0xFA41 + 0x3A8 = 0xFDE9 (65001) so 3-byte UTF-8 CJK Windows paths
+                    #     (from GetModuleFileNameW -> UTF-8) still open cleanly, while tightening the
+                    #     paired UTF-8 auto-detectors from 0xC2 -> 0xE0 so 2-byte UTF-8 GBK collisions
+                    #     (e.g. "石头" CA AF CD B7, "同学", "全员", "猫") are always decoded as CP936!
                     add_idx = buf.rfind(b"\x81\xc6\xa4\x03\x00\x00", win_start, hit)
                     and_idx = (
                         buf.rfind(b"\x81\xe6\x45\xfa\x00\x00", win_start, add_idx)
@@ -1168,6 +1424,31 @@ def patch_bgi_exe_gbk(
                         buf[and_idx + 2 : and_idx + 6] = struct.pack("<I", 0xFA41)
                         buf[add_idx + 2 : add_idx + 6] = struct.pack("<I", 936)
                         report["mbtowc_cp932"] += 1
+                        # Tighten whole-string detect_encoding(s) lead-byte floor: cmp al, 0xC2 -> 0xE0
+                        neg_sbb = buf.rfind(b"\xf7\xd8\x1b\xf6", win_start, and_idx)
+                        if neg_sbb >= 8 and buf[neg_sbb - 8] == 0xE8:
+                            rel32 = struct.unpack_from("<i", buf, neg_sbb - 7)[0]
+                            det_off = (neg_sbb - 3) + rel32
+                            if t_start <= det_off < t_end - 16:
+                                det_end = min(t_end, det_off + 128)
+                                cmp_sig = b"\x3c\x80\x72\x0b\x3c\xc2"
+                                cmp_idx = buf.find(cmp_sig, det_off, det_end)
+                                if cmp_idx >= 0:
+                                    buf[cmp_idx + 5] = 0xE0
+                                    report["utf8_2byte_disabled"] += 1
+
+            # 2c. Tighten per-character UTF-8 auto-detector (cmp al, 0xC2 -> 0xE0)
+            #     so 2-byte UTF-8 GBK collisions never enter MultiByteToWideChar(65001),
+            #     while 3-byte UTF-8 CJK paths (>= 0xE0) remain intact.
+            char_det_sig = b"\x3c\x80\x73\x08\x5f\xb8\x00\x00\x00\x80\x5e\xc3\x3c\xc2"
+            scan_pos = t_start
+            while scan_pos < t_end:
+                c_idx = buf.find(char_det_sig, scan_pos, t_end)
+                if c_idx < 0:
+                    break
+                buf[c_idx + len(char_det_sig) - 1] = 0xE0
+                report["utf8_2byte_disabled"] += 1
+                scan_pos = c_idx + len(char_det_sig)
         else:
             mb_patched: set[int] = set()
             for hit in mb_sites:
@@ -1192,17 +1473,25 @@ def patch_bgi_exe_gbk(
         patched_offsets: set[int] = set()
         if not is_pe64:
             for hit in wc_sites:
-                win_start = max(t_start, hit - 48)
+                # Widen window to 96B (clipped at preceding FF 15 or CC CC) so functions like
+                # BGI's encoding converter (which sets both target CP in edi and detected CP in
+                # eax before CALL [WideCharToMultiByte]) patch ALL CP932 immediates consistently.
+                win_start = _clipped_window_start(buf, t_start, hit, 96, clip_int3=True)
                 # Only patch 932 constants in windows that also reference CP_UTF8 (0xFDE9 = 65001)
                 # to guarantee we are inside the BGI codepage-selection routine.
                 if buf.find(b"\xe9\xfd\x00\x00", win_start, hit) >= 0:
                     for opcode_byte in (0x68, 0xB8, 0xB9, 0xBA, 0xBB, 0xBE, 0xBF):
                         sig = bytes([opcode_byte]) + struct.pack("<I", 932)
-                        idx = buf.rfind(sig, win_start, hit)
-                        if idx >= 0 and idx not in patched_offsets:
-                            buf[idx + 1 : idx + 5] = struct.pack("<I", 936)
-                            patched_offsets.add(idx)
-                            report["wctomb_cp932"] += 1
+                        scan_pos = win_start
+                        while scan_pos < hit:
+                            idx = buf.find(sig, scan_pos, hit)
+                            if idx < 0:
+                                break
+                            if idx not in patched_offsets:
+                                buf[idx + 1 : idx + 5] = struct.pack("<I", 936)
+                                patched_offsets.add(idx)
+                                report["wctomb_cp932"] += 1
+                            scan_pos = idx + len(sig)
         else:
             for hit in wc_sites:
                 win_start = _clipped_window_start(buf, t_start, hit, 64)
@@ -1218,6 +1507,45 @@ def patch_bgi_exe_gbk(
             report["reasons"]["wctomb_cp932"] = (
                 "未在 WideCharToMultiByte 调用上下文发现 CP932/UTF-8 切换常量"
             )
+
+    # ------------------------------------------------------------------
+    # 3b. PE32 global default codepage (set_default_codepage + .data init)
+    #     Matches adjacent `mov dword ptr [va], 65001` (c7 05 <va> e9 fd 00 00)
+    #     and `mov dword ptr [va], 932` (c7 05 <va> a4 03 00 00) on the same VA.
+    # ------------------------------------------------------------------
+    if not is_pe64:
+        patched_default_vas: set[int] = set()
+        utf8_imm = struct.pack("<I", 65001)
+        sjis_imm = struct.pack("<I", 932)
+        gbk_imm = struct.pack("<I", 936)
+        scan_pos = t_start
+        while scan_pos < t_end - 10:
+            mov_idx = buf.find(b"\xc7\x05", scan_pos, t_end - 8)
+            if mov_idx < 0:
+                break
+            if buf[mov_idx + 6 : mov_idx + 10] == utf8_imm:
+                va_bytes = bytes(buf[mov_idx + 2 : mov_idx + 6])
+                pair_sig = b"\xc7\x05" + va_bytes + sjis_imm
+                win_lo = max(t_start, mov_idx - 64)
+                win_hi = min(t_end, mov_idx + 64)
+                pair_idx = buf.find(pair_sig, win_lo, win_hi)
+                if pair_idx >= 0:
+                    buf[pair_idx + 6 : pair_idx + 10] = gbk_imm
+                    report["default_codepage"] += 1
+                    target_va = struct.unpack("<I", va_bytes)[0]
+                    if target_va not in patched_default_vas:
+                        patched_default_vas.add(target_va)
+                        mapped = _va_to_file_offset(image_base, sections, target_va)
+                        if mapped is not None:
+                            sec_name, f_off = mapped
+                            if (
+                                sec_name.lower() in (".data", ".rdata")
+                                and f_off + 4 <= len(buf)
+                                and buf[f_off : f_off + 4] == sjis_imm
+                            ):
+                                buf[f_off : f_off + 4] = gbk_imm
+                                report["default_codepage"] += 1
+            scan_pos = mov_idx + 2
 
     # ------------------------------------------------------------------
     # 4. Shift-JIS lead-byte range checks (0x81..0x9F / 0xE0..0xFC -> 0x81..0xFE)
@@ -1249,8 +1577,10 @@ def patch_bgi_exe_gbk(
         )
 
     # ------------------------------------------------------------------
-    # 5. Font face strings in-place replacement (within original byte budget)
+    # 5. Font face strings in-place replacement (within .rdata / .data only;
+    #    NEVER touch .rsrc where variable-length DLGTEMPLATE structs live)
     # ------------------------------------------------------------------
+    data_ranges = _find_sections_bounds(sections, (".rdata", ".data", "_rdata"))
     for jp_font in _JP_FONT_NAMES:
         raw_jp = jp_font.encode("cp932")
         repl_font_bytes = _select_font_bytes_for_slot(font_name, len(raw_jp))
@@ -1258,23 +1588,25 @@ def patch_bgi_exe_gbk(
             continue
         needle = raw_jp + b"\x00"
         replacement = repl_font_bytes + b"\x00" * (len(needle) - len(repl_font_bytes))
-        pos = 0
-        while True:
-            idx = buf.find(needle, pos)
-            if idx < 0:
-                break
-            if idx == 0 or buf[idx - 1] == 0:
-                buf[idx : idx + len(needle)] = replacement
-                report["font_names"] += 1
-                pos = idx + len(needle)
-            else:
-                pos = idx + 1
+        for sec_start, sec_end in data_ranges:
+            pos = sec_start
+            while True:
+                idx = buf.find(needle, pos, sec_end)
+                if idx < 0:
+                    break
+                if idx == sec_start or buf[idx - 1] == 0:
+                    buf[idx : idx + len(needle)] = replacement
+                    report["font_names"] += 1
+                    pos = idx + len(needle)
+                else:
+                    pos = idx + 1
 
     if report["font_names"] == 0:
         report["reasons"]["font_names"] = "二进制中未找到可等长替换的日文字体名称字符串"
 
     # ------------------------------------------------------------------
-    # 6. UTF-16LE font face strings in-place replacement
+    # 6. UTF-16LE font face strings in-place replacement (.rdata / .data only;
+    #    skipping .rsrc prevents corrupting Win32 DLGTEMPLATE binary layouts)
     # ------------------------------------------------------------------
     for jp_font in _JP_FONT_NAMES:
         raw_jp_u16 = jp_font.encode("utf-16le")
@@ -1283,17 +1615,18 @@ def patch_bgi_exe_gbk(
             continue
         needle = raw_jp_u16 + b"\x00\x00"
         replacement = repl_u16 + b"\x00" * (len(needle) - len(repl_u16))
-        pos = 0
-        while True:
-            idx = buf.find(needle, pos)
-            if idx < 0:
-                break
-            if idx == 0 or idx % 2 == 0:
-                buf[idx : idx + len(needle)] = replacement
-                report["font_names_utf16"] += 1
-                pos = idx + len(needle)
-            else:
-                pos = idx + 1
+        for sec_start, sec_end in data_ranges:
+            pos = sec_start
+            while True:
+                idx = buf.find(needle, pos, sec_end)
+                if idx < 0:
+                    break
+                if idx == sec_start or (idx - sec_start) % 2 == 0:
+                    buf[idx : idx + len(needle)] = replacement
+                    report["font_names_utf16"] += 1
+                    pos = idx + len(needle)
+                else:
+                    pos = idx + 1
 
     if report["font_names_utf16"] == 0:
         report["reasons"]["font_names_utf16"] = "二进制中未找到可等长替换的 UTF-16LE 日文字体名称字符串"
@@ -1328,10 +1661,16 @@ class BgiNativeAdapter(GameAdapter):
             return None
 
         main_exe = _find_main_game_exe(game_dir)
+        arc_formats = sorted({str(a.get("arc_format") or "arc20") for a in script_arcs})
+        engine_label = (
+            "BGI / Ethornell (Native PackFile)"
+            if arc_formats == ["packfile"]
+            else "BGI / Ethornell (Native ARC20)"
+        )
         return DetectionResult(
             adapter_name=self.name,
             engine_family="adv",
-            engine_label="BGI / Ethornell (Native ARC20)",
+            engine_label=engine_label,
             confidence=0.95 if has_bgi_gdb else 0.90,
             encoding="gbk",
             details={
@@ -1339,6 +1678,7 @@ class BgiNativeAdapter(GameAdapter):
                 "main_exe": main_exe.name if main_exe else None,
                 "script_arcs": [a["arc_name"] for a in script_arcs],
                 "script_arc_count": len(script_arcs),
+                "arc_formats": arc_formats,
             },
         )
 
@@ -1366,7 +1706,7 @@ class BgiNativeAdapter(GameAdapter):
         backed_up_system_arcs: List[str] = []
         for sys_arc_name in _SYSTEM_BP_ARCS:
             sys_arc_path = game_dir / sys_arc_name
-            if sys_arc_path.is_file() and is_arc20_file(sys_arc_path):
+            if sys_arc_path.is_file() and is_bgi_arc_file(sys_arc_path):
                 shutil.copy2(sys_arc_path, arcs_backup_dir / sys_arc_name)
                 backed_up_system_arcs.append(sys_arc_name)
 
@@ -1386,7 +1726,7 @@ class BgiNativeAdapter(GameAdapter):
         for arc_info in probed_arcs:
             arc_name = str(arc_info["arc_name"])
             arc_path = game_dir / arc_name
-            entries = parse_arc20(arc_path.read_bytes())
+            arc_fmt, entries = parse_bgi_arc(arc_path.read_bytes())
 
             arc_extracted_entries: List[str] = []
             arc_stem = Path(arc_name).stem
@@ -1539,6 +1879,7 @@ class BgiNativeAdapter(GameAdapter):
                 script_arcs_meta.append(
                     {
                         "arc_name": arc_name,
+                        "arc_format": arc_fmt,
                         "entries": arc_extracted_entries,
                     }
                 )
@@ -1632,12 +1973,18 @@ class BgiNativeAdapter(GameAdapter):
                 }
             )
 
+        arc_formats = sorted({str(a.get("arc_format") or "arc20") for a in script_arcs_meta})
+        engine_label = (
+            "BGI / Ethornell (Native PackFile)"
+            if arc_formats == ["packfile"]
+            else "BGI / Ethornell (Native ARC20)"
+        )
         manifest = ProjectManifest(
             project_name=game_dir.resolve().name,
             game_dir=str(game_dir.resolve()),
             engine_family="adv",
             adapter_name=self.name,
-            engine_label="BGI / Ethornell (Native ARC20)",
+            engine_label=engine_label,
             encoding="gbk",
             state="extracted",
             documents=manifest_docs,
@@ -1670,11 +2017,11 @@ class BgiNativeAdapter(GameAdapter):
     ) -> List[Path]:
         opts = options or InjectOptions()
         partial = bool(opts.extra.get("partial", False))
-        font_name = str(
-            opts.extra.get("font_name")
-            or opts.extra.get("rpg_font_custom")
-            or DEFAULT_BGI_FONT_NAME
-        ).strip() or DEFAULT_BGI_FONT_NAME
+        font_name = resolve_bgi_font_name(
+            font_name=opts.extra.get("font_name"),
+            font_preset=opts.extra.get("rpg_font_preset") or opts.extra.get("rpg_ui_font_preset"),
+            font_custom=opts.extra.get("rpg_font_custom") or opts.extra.get("rpg_ui_font_custom"),
+        )
         skip_exe_patch = bool(opts.extra.get("skip_exe_patch", False))
 
         manifest = workspace.assert_adapter_locked(self.name)
@@ -1790,7 +2137,7 @@ class BgiNativeAdapter(GameAdapter):
             if not arc_backup.is_file():
                 raise FileNotFoundError(f"缺少原始 .arc 备份：{arc_backup}")
 
-            orig_entries = parse_arc20(arc_backup.read_bytes())
+            orig_fmt, orig_entries = parse_bgi_arc(arc_backup.read_bytes())
             new_entries: List[Arc20Entry] = []
             replaced_names: set[str] = set()
 
@@ -1816,10 +2163,10 @@ class BgiNativeAdapter(GameAdapter):
             if missing:
                 raise RuntimeError(f"回封 {arc_name} 失败：未找到条目 {sorted(missing)}")
 
-            rebuilt_arc = serialize_arc20(new_entries)
-            verify_entries = parse_arc20(rebuilt_arc)
-            if len(verify_entries) != len(orig_entries):
-                raise RuntimeError(f"回封 {arc_name} 自检失败：条目数不一致")
+            rebuilt_arc = serialize_bgi_arc(new_entries, orig_fmt)
+            verify_fmt, verify_entries = parse_bgi_arc(rebuilt_arc)
+            if verify_fmt != orig_fmt or len(verify_entries) != len(orig_entries):
+                raise RuntimeError(f"回封 {arc_name} 自检失败：格式或条目数不一致")
 
             out_arc = workspace.patch_output_dir / arc_name
             out_arc.write_bytes(rebuilt_arc)
@@ -1830,10 +2177,10 @@ class BgiNativeAdapter(GameAdapter):
         sys_arc_report: Dict[str, Dict[str, Any]] = {}
         for sys_arc_name in _SYSTEM_BP_ARCS:
             sys_arc_src = _resolve_system_arc_source(workspace, manifest, sys_arc_name)
-            if sys_arc_src is None or not is_arc20_file(sys_arc_src):
+            if sys_arc_src is None or not is_bgi_arc_file(sys_arc_src):
                 continue
             try:
-                orig_entries = parse_arc20(sys_arc_src.read_bytes())
+                sys_orig_fmt, orig_entries = parse_bgi_arc(sys_arc_src.read_bytes())
             except (OSError, ValueError):
                 continue
 
@@ -1842,6 +2189,8 @@ class BgiNativeAdapter(GameAdapter):
             arc_str_hits = 0
             arc_digit_hits = 0
             arc_punct_hits = 0
+            arc_datetime_hits = 0
+            arc_ui_hits = 0
             patched_entries: List[str] = []
 
             for ent in orig_entries:
@@ -1858,6 +2207,8 @@ class BgiNativeAdapter(GameAdapter):
                 s_hits = 0
                 d_hits = 0
                 p_hits = 0
+                dt_hits = 0
+                ui_hits = 0
                 if font_bp_repl:
                     cur_bp, f_hits = patch_bp_strings_inplace(cur_bp, font_bp_repl)
                 entry_str_repl = sys_str_edits.get((sys_arc_name, ent.name))
@@ -1865,19 +2216,23 @@ class BgiNativeAdapter(GameAdapter):
                     cur_bp, s_hits = patch_bp_strings_inplace(cur_bp, entry_str_repl)
                 cur_bp, d_hits = patch_bp_fullwidth_digits(cur_bp)
                 cur_bp, p_hits = patch_bp_sjis_punctuation(cur_bp)
+                cur_bp, dt_hits = patch_bp_datetime_formats(cur_bp)
+                cur_bp, ui_hits = patch_bp_ui_labels(cur_bp, ent.name)
 
-                if f_hits > 0 or s_hits > 0 or d_hits > 0 or p_hits > 0:
+                if f_hits > 0 or s_hits > 0 or d_hits > 0 or p_hits > 0 or dt_hits > 0 or ui_hits > 0:
                     new_entries.append(Arc20Entry(name=ent.name, data=cur_bp, reserved=ent.reserved))
                     arc_font_hits += f_hits
                     arc_str_hits += s_hits
                     arc_digit_hits += d_hits
                     arc_punct_hits += p_hits
+                    arc_datetime_hits += dt_hits
+                    arc_ui_hits += ui_hits
                     patched_entries.append(ent.name)
                 else:
                     new_entries.append(ent)
 
             if patched_entries:
-                rebuilt_sys_arc = serialize_arc20(new_entries)
+                rebuilt_sys_arc = serialize_bgi_arc(new_entries, sys_orig_fmt)
                 out_sys_arc = workspace.patch_output_dir / sys_arc_name
                 out_sys_arc.write_bytes(rebuilt_sys_arc)
                 outputs.append(out_sys_arc)
@@ -1886,16 +2241,20 @@ class BgiNativeAdapter(GameAdapter):
                     "system_strings": arc_str_hits,
                     "fullwidth_digits": arc_digit_hits,
                     "sjis_punctuation": arc_punct_hits,
+                    "datetime_formats": arc_datetime_hits,
+                    "ui_labels": arc_ui_hits,
                     "patched_entries": patched_entries,
                 }
                 logger.info(
                     "BGI 系统封包补丁完成 (%s): font_names=%d, system_strings=%d, "
-                    "fullwidth_digits=%d, sjis_punctuation=%d, entries=%s",
+                    "fullwidth_digits=%d, sjis_punctuation=%d, datetime_formats=%d, ui_labels=%d, entries=%s",
                     sys_arc_name,
                     arc_font_hits,
                     arc_str_hits,
                     arc_digit_hits,
                     arc_punct_hits,
+                    arc_datetime_hits,
+                    arc_ui_hits,
                     patched_entries,
                 )
 

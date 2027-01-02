@@ -698,6 +698,83 @@ class TestPhase5Flywheel(unittest.TestCase):
             self.assertTrue(r_ok["ok"])
             self.assertIn("你好呀\\V[1]", r_ok["pilot_exemplar"]["pilot_target_block"])
 
+    def test_extra_body_persistence_and_passthrough(self) -> None:
+        from unittest.mock import patch
+        from pipeline.api_client import ApiConfig, call_openai_compatible_messages
+        from pipeline.store import GameLocStore
+
+        # 1. Legacy dict without extra_body defaults to {}
+        legacy_cfg = ApiConfig.from_dict({
+            "id": "old", "name": "Old", "base_url": "https://openrouter.ai/api/v1",
+            "api_key": "sk-test", "model": "openai/gpt-4o-mini",
+        })
+        self.assertEqual(legacy_cfg.extra_body, {})
+        self.assertEqual(legacy_cfg.to_safe_dict()["extra_body"], {})
+        self.assertEqual(legacy_cfg.to_storage_dict()["extra_body"], {})
+
+        # 2. Store persistence & non-dict fallback
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GameLocStore(Path(tmp) / "data")
+            saved = store.upsert_api_profile({
+                "id": "or_flex",
+                "name": "OR Flex",
+                "base_url": "https://openrouter.ai/api/v1",
+                "api_key": "sk-or-test-1234",
+                "model": "deepseek/deepseek-chat",
+                "extra_body": {"service_tier": "flex", "provider": {"order": ["DeepInfra"]}},
+            })
+            self.assertEqual(saved["extra_body"], {"service_tier": "flex", "provider": {"order": ["DeepInfra"]}})
+            loaded = store.get_api_profile("or_flex")
+            self.assertIsNotNone(loaded)
+            assert loaded is not None
+            self.assertEqual(loaded.extra_body, {"service_tier": "flex", "provider": {"order": ["DeepInfra"]}})
+
+            bad_saved = store.upsert_api_profile({
+                "id": "or_bad",
+                "name": "OR Bad",
+                "base_url": "https://openrouter.ai/api/v1",
+                "api_key": "sk-or-bad-1234",
+                "model": "deepseek/deepseek-chat",
+                "extra_body": ["not", "a", "dict"],
+            })
+            self.assertEqual(bad_saved["extra_body"], {})
+
+        # 3. Request payload shallow merge (never overwrites messages)
+        cfg = ApiConfig(
+            profile_id="or_flex",
+            name="OR Flex",
+            base_url="https://openrouter.ai/api/v1",
+            api_key="sk-or-test-1234",
+            model="deepseek/deepseek-chat",
+            extra_body={
+                "service_tier": "flex",
+                "provider": {"order": ["DeepInfra"]},
+                "messages": [{"role": "user", "content": "SHOULD_NOT_OVERWRITE"}],
+            },
+        )
+        captured: Dict[str, Any] = {}
+
+        class _FakeResp:
+            def __enter__(self) -> "_FakeResp":
+                return self
+
+            def __exit__(self, *args: Any) -> bool:
+                return False
+
+            def read(self) -> bytes:
+                return json.dumps({"choices": [{"message": {"content": "OK"}}]}).encode("utf-8")
+
+        def _fake_urlopen(req: Any, timeout: float = 0) -> _FakeResp:
+            captured["payload"] = json.loads(req.data.decode("utf-8"))
+            return _FakeResp()
+
+        with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+            out = call_openai_compatible_messages(cfg, [{"role": "user", "content": "REAL_MSG"}])
+        self.assertEqual(out, "OK")
+        self.assertEqual(captured["payload"]["service_tier"], "flex")
+        self.assertEqual(captured["payload"]["provider"], {"order": ["DeepInfra"]})
+        self.assertEqual(captured["payload"]["messages"], [{"role": "user", "content": "REAL_MSG"}])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

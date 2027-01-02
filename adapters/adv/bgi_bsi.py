@@ -48,10 +48,12 @@ BGI_MAGIC = b"BurikoCompiledScriptVer1.00\x00"
 
 OP_PUSH_INT = 0x00000001
 OP_PUSH_STR = 0x00000003
+OP_STORE_CHOICE_V1 = 0x00000009
 OP_CALL_FUNC = 0x0000001C
 OP_JUMP_SCRIPT = 0x000000F6
 OP_LABEL_DEF = 0x000000F7
 OP_DISPLAY_TEXT = 0x00000140
+OP_SELECT_V1 = 0x00000164
 
 JUMP_TAG_RE = re.compile(r"^[A-Za-z0-9]+_(?:hscene|R18scene|SteamVer)\d+_[ab]$", re.IGNORECASE)
 ED_MOVIE_RE = re.compile(r"^[A-Za-z0-9]+_ED\.mpg$", re.IGNORECASE)
@@ -232,6 +234,44 @@ def is_valid_bsi_file(path: Path) -> bool:
         return False
 
 
+def _is_valid_bgi_table_string(
+    raw_s: bytes, *, encoding: str, data: bytes, end: int
+) -> bool:
+    """Return True iff ``raw_s`` looks like a genuine NUL-terminated string-table entry,
+    not an incidental little-endian bytecode word (e.g. ``05 00 00 00`` or ``20 00 00 00``).
+    """
+    if not raw_s:
+        return False
+    # Reject control bytes (< 0x20 except tab/LF/FF/CR) and DEL (0x7F)
+    has_printable = False
+    for b in raw_s:
+        if b < 0x20:
+            if b not in (9, 10, 12, 13):
+                return False
+        elif b == 0x7F:
+            return False
+        else:
+            has_printable = True
+    if not has_printable:
+        return False
+    # A 1-byte ASCII char followed by three NUL bytes before EOF is a 32-bit LE bytecode word
+    if (
+        len(raw_s) == 1
+        and raw_s[0] < 0x80
+        and end + 3 <= len(data)
+        and data[end : end + 3] == b"\x00\x00\x00"
+    ):
+        return False
+    try:
+        text = raw_s.decode(encoding)
+    except UnicodeDecodeError:
+        return False
+    return all(
+        (ord(c) >= 0x20 and not (0xE000 <= ord(c) <= 0xF8FF)) or c in "\r\n\t\f"
+        for c in text
+    )
+
+
 def _detect_string_table_start(
     data: bytes, code_start: int, encoding: str = "cp932"
 ) -> int:
@@ -245,11 +285,10 @@ def _detect_string_table_start(
             if off + 8 <= abs_off < min_str_abs and data[abs_off] != 0:
                 end = data.find(b"\x00", abs_off)
                 if end != -1 and end > abs_off:
-                    try:
-                        data[abs_off:end].decode(encoding)
+                    if _is_valid_bgi_table_string(
+                        data[abs_off:end], encoding=encoding, data=data, end=end
+                    ):
                         min_str_abs = abs_off
-                    except UnicodeDecodeError:
-                        pass
         off += 4
     return min_str_abs
 
@@ -312,19 +351,63 @@ def _extract_select_choices(
     ]
 
 
-def get_bgi_code_start(data: bytes) -> int:
-    """Return bytecode start offset (28 + header_extra) for a BurikoCompiledScriptVer1.00 buffer."""
-    if not data.startswith(BGI_MAGIC) or len(data) < 32:
-        raise ValueError("不是有效的 BurikoCompiledScriptVer1.00 脚本")
-    return 28 + _read_u32(data, 28)
+def is_headerless_bgi_script(data: bytes, encoding: str = "cp932") -> bool:
+    """Return True iff ``data`` is an early BGI v1 compiled script without the 28B magic header.
+
+    Validates that:
+    - Buffer does not start with ``BGI_MAGIC`` and has length >= 32
+    - First uint32 is a valid BGI v1 bytecode prologue opcode (e.g. ``0x10``, ``0x01``, ``0x03``, ``0x7F``)
+    - A valid trailing string table exists and bytecode contains at least one valid
+      ``OP_PUSH_STR`` + ``OP_DISPLAY_TEXT`` (``0x140``) or BGI v1 choice store (``0x09``)
+    """
+    if len(data) < 32 or data.startswith(BGI_MAGIC):
+        return False
+    first_op = _read_u32(data, 0)
+    if first_op not in (0x00000010, 0x00000001, 0x00000003, 0x0000007F):
+        return False
+    ss = _detect_string_table_start(data, 0, encoding=encoding)
+    if ss < 16 or ss >= len(data):
+        return False
+
+    scan_end = min(ss, len(data) - 3)
+    for off in range(0, scan_end, 4):
+        op = _read_u32(data, off)
+        if op == OP_DISPLAY_TEXT and off >= 16:
+            if _read_u32(data, off - 8) == OP_PUSH_STR:
+                p4 = _read_u32(data, off - 16)
+                p3 = _read_u32(data, off - 12)
+                if p4 == OP_PUSH_STR or (p4 == 0 and p3 == 0):
+                    s = _read_cp932_cstring(data, _read_u32(data, off - 4), ss, encoding=encoding)
+                    if s is not None:
+                        return True
+        elif (
+            op == OP_PUSH_STR
+            and off >= 12
+            and off + 12 <= len(data)
+            and off + 8 < ss
+            and _read_u32(data, off + 8) == OP_STORE_CHOICE_V1
+            and _read_u32(data, off - 12) == 0x04
+            and _read_u32(data, off - 8) == 0x22
+            and _read_u32(data, off - 4) == 0x20
+        ):
+            s = _read_cp932_cstring(data, _read_u32(data, off + 4), ss, encoding=encoding)
+            if s:
+                return True
+    return False
+
+
+def get_bgi_code_start(data: bytes, encoding: str = "cp932") -> int:
+    """Return bytecode start offset for a headed ``BurikoCompiledScriptVer1.00`` or headerless BGI v1 script."""
+    if data.startswith(BGI_MAGIC) and len(data) >= 32:
+        return 28 + _read_u32(data, 28)
+    if is_headerless_bgi_script(data, encoding=encoding):
+        return 0
+    raise ValueError("不是有效的 BurikoCompiledScriptVer1.00 或 BGI v1 编译脚本")
 
 
 def parse_bgi_events(data: bytes, encoding: str = "cp932") -> List[BgiEvent]:
-    """Parse BGI compiled script bytecode into an ordered event stream."""
-    if not data.startswith(BGI_MAGIC) or len(data) < 32:
-        raise ValueError("不是有效的 BurikoCompiledScriptVer1.00 脚本")
-
-    cs = get_bgi_code_start(data)
+    """Parse BGI compiled script bytecode (headed or headerless v1) into an ordered event stream."""
+    cs = get_bgi_code_start(data, encoding=encoding)
     if cs >= len(data):
         return []
     ss = _detect_string_table_start(data, cs, encoding=encoding)
@@ -333,8 +416,23 @@ def parse_bgi_events(data: bytes, encoding: str = "cp932") -> List[BgiEvent]:
     next_lbl_idx = 0
 
     events: List[BgiEvent] = []
+    pending_v1_choices: List[Tuple[int, str]] = []
     last_ed = False
     scan_end = min(code_end, len(data) - 3)
+
+    def _flush_v1_choices() -> None:
+        nonlocal last_ed
+        if pending_v1_choices:
+            events.append(
+                BgiEvent(
+                    kind="choice",
+                    choices_jp=[clean_ruby_tags(t) for _, t in pending_v1_choices],
+                    choice_operand_offsets=[op_off for op_off, _ in pending_v1_choices],
+                    raw_choices_jp=[t for _, t in pending_v1_choices],
+                )
+            )
+            pending_v1_choices.clear()
+            last_ed = False
 
     for off in range(cs, scan_end, 4):
         while (
@@ -348,6 +446,10 @@ def parse_bgi_events(data: bytes, encoding: str = "cp932") -> List[BgiEvent]:
                     events.append(BgiEvent(kind="label", jump_label=lbl))
 
         op = _read_u32(data, off)
+
+        if op == OP_SELECT_V1:
+            _flush_v1_choices()
+            continue
 
         if op == OP_DISPLAY_TEXT and off >= cs + 16:
             p2 = _read_u32(data, off - 8)
@@ -368,6 +470,7 @@ def parse_bgi_events(data: bytes, encoding: str = "cp932") -> List[BgiEvent]:
             elif not (p4 == 0 and p3 == 0):
                 continue
 
+            _flush_v1_choices()
             events.append(
                 BgiEvent(
                     kind="line",
@@ -400,6 +503,15 @@ def parse_bgi_events(data: bytes, encoding: str = "cp932") -> List[BgiEvent]:
             s_val = _read_cp932_cstring(data, cs + _read_u32(data, off + 4), ss, encoding=encoding)
             if not s_val:
                 continue
+            if (
+                off >= cs + 12
+                and _read_u32(data, off + 8) == OP_STORE_CHOICE_V1
+                and _read_u32(data, off - 12) == 0x04
+                and _read_u32(data, off - 8) == 0x22
+                and _read_u32(data, off - 4) == 0x20
+            ):
+                pending_v1_choices.append((off + 4, s_val))
+                continue
             if s_val == "_SelectEx" and _read_u32(data, off + 8) == OP_CALL_FUNC:
                 choice_pairs = _extract_select_choices_with_offsets(
                     data, cs, ss, off, encoding=encoding
@@ -420,6 +532,7 @@ def parse_bgi_events(data: bytes, encoding: str = "cp932") -> List[BgiEvent]:
                 last_ed = True
                 continue
 
+    _flush_v1_choices()
     return events
 
 

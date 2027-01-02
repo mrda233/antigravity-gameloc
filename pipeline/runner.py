@@ -42,7 +42,12 @@ from core.term_graph import (
     match_terms_with_chain,
 )
 from core.token_guard import diff_tokens
-from core.validator import validate_document, validate_workspace
+from core.validator import (
+    MARKDOWN_URL_POLLUTION_RE,
+    RESIDUAL_KANA_RE,
+    validate_document,
+    validate_workspace,
+)
 from core.workspace import GameWorkspace
 from .api_client import (
     ApiConfig,
@@ -118,6 +123,7 @@ def _strip_markdown_fence(text: str) -> str:
 _JSON_CTRL_CODE_RE = re.compile(r"(?<!\\)\\([tfrbn]\[\d+\])")
 _JSON_INVALID_ESCAPE_RE = re.compile(r'(?<!\\)\\([^"\\/bfnrtu])')
 _BARE_SPEAKER_PREFIX_RE = re.compile(r"^>【([^】]+)】([^\n]*\n)")
+_LEADING_SPEAKER_TAG_RE = re.compile(r"^【[^】]*】[ \t]*")
 _INTERNAL_FIELD_TAG_RE = re.compile(r"^\[(choice_\d+|name|description|nickname|note|profile|message\d*|display_name|displayName)\]\s*")
 _NOOP_REASON_HINTS = (
     "无需修改",
@@ -199,8 +205,34 @@ def _validate_and_normalize_proofread_revision(
     if "[choice_" in final_text and "[choice_" not in old_text:
         return False, "", "leaked_internal_tag"
 
-    # 2. Normalize RPG Maker inline speaker header `\>【Name】\n` without ever duplicating it
-    if not unit.speaker:
+    # 1b. Guard against unexpected newline / leaked Japanese source line on single-line units
+    if "\n" not in unit.source and "\n" not in old_text and "\n" in final_text:
+        raw_lines = [ln.strip() for ln in final_text.splitlines() if ln.strip()]
+        if len(raw_lines) == 2:
+            l0_body = _LEADING_SPEAKER_TAG_RE.sub("", raw_lines[0]).strip()
+            l1_body = _LEADING_SPEAKER_TAG_RE.sub("", raw_lines[1]).strip()
+            if (
+                l0_body == unit.source.strip()
+                or raw_lines[0] == raw_lines[1]
+                or (bool(RESIDUAL_KANA_RE.search(l0_body)) and not RESIDUAL_KANA_RE.search(l1_body))
+            ):
+                final_text = raw_lines[1]
+        if "\n" in final_text:
+            return False, "", "unexpected_multiline"
+
+    # 2. Normalize speaker prefix:
+    #    - For ADV units with `unit.speaker`, `_write_document_units` always prepends `【speaker】 `,
+    #      so strip any leading `【...】` returned by the reviewer to prevent double-speaker tags.
+    #    - For RPG Maker inline speaker headers (`\>【Name】\n`), normalize without duplicating.
+    if unit.speaker:
+        if not old_text.lstrip().startswith("【"):
+            stripped_spk = final_text.lstrip()
+            while _LEADING_SPEAKER_TAG_RE.match(stripped_spk):
+                stripped_spk = _LEADING_SPEAKER_TAG_RE.sub("", stripped_spk, count=1).lstrip()
+            final_text = stripped_spk
+            if not final_text.strip():
+                return False, "", "empty_text"
+    else:
         m_hdr = _INLINE_SPEAKER_HEADER_RE.match(old_text)
         if m_hdr:
             expected_hdr = m_hdr.group(1)
@@ -261,7 +293,10 @@ def _validate_and_normalize_proofread_revision(
         if b_lines[1].lstrip().startswith(("「", "『")) and a_lines[0].lstrip().startswith(("「", "『")):
             return False, "", "lost_bare_speaker_line"
 
-    # 8. Critical control token parity guard
+    # 8. Markdown / URL hallucination & critical control token parity guard
+    if MARKDOWN_URL_POLLUTION_RE.search(final_text) and not MARKDOWN_URL_POLLUTION_RE.search(unit.source):
+        return False, "", "markdown_url_pollution"
+
     tdiff = diff_tokens(unit.source, final_text, profile=doc.token_profile)
     if tdiff.has_critical_mismatch:
         return False, "", "critical_token_mismatch"
@@ -1426,6 +1461,51 @@ def _db_deterministic_hard_checks(
     return flags, candidates
 
 
+def _script_deterministic_hard_checks(
+    units: List[TextUnit],
+    cleaned_map: Dict[str, str],
+) -> List[Dict[str, Any]]:
+    """
+    Layer 1 (0-Token) deterministic hard-check for script units during Stage 4 proofread:
+      1. Residual Japanese Hiragana / Katakana (including isolated `っ`/`ッ` and `ー`).
+      2. Hallucinated Markdown image/link or raw URL absent from source.
+      3. Duplicate leading `【speaker】` prefix on units that already carry `unit.speaker`.
+      4. Unexpected newline in translation when source is single-line.
+    """
+    flags: List[Dict[str, Any]] = []
+    for u in units:
+        tr = cleaned_map.get(u.uid, "")
+        if not tr:
+            continue
+        reasons: List[str] = []
+
+        if u.speaker and _LEADING_SPEAKER_TAG_RE.match(tr.lstrip()):
+            reasons.append("译文正文开头重复携带【说话人】标签")
+
+        if "\n" not in u.source and "\n" in tr:
+            reasons.append("单行原文对应译文出现异常换行/双行污染")
+
+        if MARKDOWN_URL_POLLUTION_RE.search(tr) and not MARKDOWN_URL_POLLUTION_RE.search(u.source):
+            reasons.append("译文包含原文不存在的 Markdown/URL 幻觉污染")
+
+        body_for_kana = _LEADING_SPEAKER_TAG_RE.sub("", tr.lstrip()) if u.speaker else tr
+        kana_hits = RESIDUAL_KANA_RE.findall(body_for_kana)
+        if kana_hits:
+            sample = list(dict.fromkeys(kana_hits))[:5]
+            reasons.append(f"译文正文残留日文假名/长音/促音：{sample}")
+
+        if reasons:
+            flags.append(
+                {
+                    "uid": u.uid,
+                    "issue": "[代码硬检] " + "；".join(reasons),
+                    "suggested": "",
+                    "deterministic": True,
+                }
+            )
+    return flags
+
+
 def _build_proofread_chunks_for_doc(
     doc: DocumentIR,
     checkpoint: FlywheelCheckpoint,
@@ -1752,6 +1832,14 @@ def run_proofread(
             eff_units = chunk_units
             if is_db_batch:
                 det_flags, eff_units = _db_deterministic_hard_checks(chunk_units, cleaned_map, glossary_pairs)
+                if det_flags:
+                    for df in det_flags:
+                        df["chunk_key"] = chunk_key
+                    det_flags_by_ck[chunk_key].extend(det_flags)
+                    with progress_lock:
+                        deterministic_flagged_total += len(det_flags)
+            else:
+                det_flags = _script_deterministic_hard_checks(chunk_units, cleaned_map)
                 if det_flags:
                     for df in det_flags:
                         df["chunk_key"] = chunk_key
@@ -3918,7 +4006,18 @@ def run_mode_b(
     outputs: List[str] = []
     if auto_inject:
         adapter = registry.get(manifest.adapter_name)
-        out_files = adapter.inject(workspace, translated_all, options=InjectOptions())
+        inject_extra: Dict[str, Any] = {}
+        if manifest.adapter_name == "bgi_native":
+            rf = manifest.adapter_meta.get("rpg_font") if isinstance(manifest.adapter_meta, dict) else None
+            if isinstance(rf, dict):
+                from adapters.adv.bgi_native import resolve_bgi_font_name
+
+                inject_extra["font_name"] = resolve_bgi_font_name(
+                    font_name=rf.get("font_name"),
+                    font_preset=rf.get("preset") or rf.get("ui_preset"),
+                    font_custom=rf.get("custom") or rf.get("ui_custom"),
+                )
+        out_files = adapter.inject(workspace, translated_all, options=InjectOptions(extra=inject_extra))
         outputs = [str(p) for p in out_files]
 
     final_state = workspace.load_manifest().state

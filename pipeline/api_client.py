@@ -10,7 +10,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -130,6 +130,7 @@ class ApiConfig:
     timeout_sec: float = DEFAULT_TIMEOUT_SEC
     temperature: float = 0.2
     reasoning_effort: str = ""
+    extra_body: Dict[str, Any] = field(default_factory=dict)
     max_retries: int = DEFAULT_MAX_RETRIES
     source: str = "unconfigured"
 
@@ -152,6 +153,7 @@ class ApiConfig:
             "timeout_sec": self.timeout_sec,
             "temperature": self.temperature,
             "reasoning_effort": normalize_reasoning_effort(self.reasoning_effort),
+            "extra_body": dict(self.extra_body) if isinstance(self.extra_body, dict) else {},
             "max_retries": self.max_retries,
             "is_ready": self.is_ready,
             "source": self.source,
@@ -167,6 +169,7 @@ class ApiConfig:
             "timeout_sec": float(self.timeout_sec or DEFAULT_TIMEOUT_SEC),
             "temperature": float(self.temperature),
             "reasoning_effort": normalize_reasoning_effort(self.reasoning_effort),
+            "extra_body": dict(self.extra_body) if isinstance(self.extra_body, dict) else {},
             "max_retries": int(self.max_retries),
         }
 
@@ -181,6 +184,7 @@ class ApiConfig:
             timeout_sec=float(data.get("timeout_sec") or data.get("timeout") or DEFAULT_TIMEOUT_SEC),
             temperature=float(data.get("temperature") if data.get("temperature") is not None else 0.2),
             reasoning_effort=normalize_reasoning_effort(data.get("reasoning_effort")),
+            extra_body=dict(data.get("extra_body")) if isinstance(data.get("extra_body"), dict) else {},
             max_retries=int(data.get("max_retries") if data.get("max_retries") is not None else DEFAULT_MAX_RETRIES),
             source=source,
         )
@@ -294,6 +298,10 @@ def call_openai_compatible_messages(
                 payload["reasoning"] = {"exclude": False, "effort": re_val}
         else:
             payload["reasoning_effort"] = re_val
+    if isinstance(cfg.extra_body, dict):
+        for k, v in cfg.extra_body.items():
+            if k != "messages":
+                payload[k] = v
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     headers = {
         "Content-Type": "application/json",
